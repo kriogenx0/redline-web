@@ -1,0 +1,13 @@
+{
+  "_note": "Sketchfab models (CC BY) chosen for each car. Run: SKETCHFAB_API_TOKEN=... node tools/prep-model.mjs <uid> <car-id>",
+  "camry-se-2023": { "uid": "89184e6d84984d3c95a168c245613a58", "name": "Toyota Camry 2018", "author": "niev" },
+  "corolla-le-2023": { "uid": "e595afd4ec5745a08f95cc5baeaa5ef0", "name": "Toyota Corolla Sedan Regular 2020", "author": "niev" },
+  "civic-lx-2023": { "uid": "35cbd73adbe8411b80bdeeaa4f3cd151", "name": "Honda Civic Sedan Touring US 2022", "author": "niev" },
+  "accord-sport-2021": { "uid": "12b1c9b1c33b47d490354006a1dd9da4", "name": "Honda Accord (Mk10) sedan Sport US-spec 2018", "author": "niev" },
+  "rav4-xle-2023": { "uid": "082c0ed5b88b44f2b0f556f04f8f904c", "name": "Toyota RAV4 MK5 2019", "author": "szymonpasterczyk" },
+  "f150-xlt-27-2022": { "uid": "014ebfab735341248431da3d6447bbb5", "name": "2018 Ford F-150 Lariat Super Crew", "author": "David_Holiday" },
+  "silverado-53-2022": { "uid": "652324cc8a974d3a9869ce2b0f3beaaa", "name": "2019 Chevrolet Silverado Trail Boss Z71", "author": "ddiaz-design" },
+  "mustang-gt-2022": { "uid": "7dfe5e8c4198432385f596a780c043a3", "name": "2017 Ford Mustang GT", "author": "IsaacOldton" },
+  "mx5-nd-2022": { "uid": "a5ae85f3abad4fc9b8cf357972cce503", "name": "Mazda MX-5 (ND) 2014", "author": "niev" },
+  "golf-gti-mk7-2018": { "uid": "b77232959ae64073920c456484c82f66", "name": "volkswagen Golf 7 gti", "author": "DR1KING100K" }
+}

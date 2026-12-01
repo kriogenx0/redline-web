@@ -7,6 +7,7 @@ import { CARS, carById, carName } from './data/cars.js';
 import { PARTS, partPrice } from './data/parts.js';
 import { EVENTS, eventById, DIFFICULTY, prizeFor } from './data/events.js';
 import { loadVenues } from './data/venues.js';
+import { hasModel, loadCarModel, modelReady, onModelReady } from './render/gltfCar.js';
 import { buildSpec, peakPower, performancePoints } from './sim/spec.js';
 import { Vehicle } from './sim/vehicle.js';
 import { Track, Arena } from './sim/track.js';
@@ -46,6 +47,20 @@ class App {
     this.venues = await loadVenues('./');
     this.go(this.store.data.garage.length ? 'home' : 'dealer');
     requestAnimationFrame((t) => this.tick(t));
+    // swap in the detailed model when it arrives for the car on show
+    onModelReady((id) => {
+      if (this.showroomOn && !this.game && this.showroomArgs?.[0].car.id === id) this.view.showroom(...this.showroomArgs);
+    });
+    // fetch the garage cars' models first, then the rest in the background
+    const mine = new Set(this.store.data.garage.map((e) => e.carId));
+    const order = [...CARS.filter((c) => mine.has(c.id)), ...CARS.filter((c) => !mine.has(c.id))];
+    (async () => { for (const c of order) await loadCarModel(c); })();
+  }
+
+  showroom(spec, color) {
+    this.showroomArgs = [spec, color];
+    loadCarModel(spec.car);
+    this.view.showroom(spec, color);
   }
 
   updateMoney() {
@@ -65,7 +80,7 @@ class App {
   showCar(entry, carOverride) {
     const car = carOverride ?? carById(entry.carId);
     const spec = buildSpec(car, entry?.parts ?? {}, entry?.tune);
-    this.view.showroom(spec, entry?.color ?? car.color);
+    this.showroom(spec, entry?.color ?? car.color);
     this.showroomOn = true;
   }
 
@@ -114,7 +129,7 @@ class App {
     const car = carById(sel);
     this.dealerColor = this.dealerColor ?? car.color;
     const spec = buildSpec(car, {});
-    this.view.showroom(spec, this.dealerColor);
+    this.showroom(spec, this.dealerColor);
     this.showroomOn = true;
     const first = !this.store.data.garage.length;
     this.panel.innerHTML = `
@@ -406,6 +421,20 @@ class App {
   }
 
   startRace(ev, venue) {
+    // wait for the detailed car models (rivals can be any car)
+    const waiting = CARS.filter((c) => hasModel(c.id) && !modelReady(c.id));
+    if (waiting.length && !this.loadingCars) {
+      this.loadingCars = true;
+      this.toast('Loading cars…', '', 60000);
+      const from = this.screen;
+      Promise.all(waiting.map((c) => loadCarModel(c))).then(() => {
+        this.loadingCars = false;
+        this.toast('', '', 1);
+        if (this.screen === from) this.startRace(ev, venue);
+      });
+      return;
+    }
+    if (this.loadingCars) return;
     const s = this.store.data.settings;
     const r = this.store.data.race;
     const entry = this.store.car;

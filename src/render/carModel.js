@@ -831,7 +831,7 @@ export function buildCar(car, color = '#c22', quality = 'high') {
     const holder = g.getObjectByName('wheel' + i);
     const wheel = holder.getObjectByName('tire');
     wheel.userData = { spin: wheel.getObjectByName('spin') };
-    return { holder, wheel, left: w.left, front: w.front };
+    return { holder, wheel, left: w.left, front: w.front, sign: w.left ? 1 : -1 };
   });
   g.userData = { ...t.userData, wheels, bodyGroup: body, tailMat: tail, paint };
   return g;
@@ -847,7 +847,7 @@ export function updateCar(group, v) {
     const w = ud.wheels[i];
     const ws = v.wheels[i];
     w.holder.rotation.y = w.front ? v.steer : 0;
-    w.wheel.userData.spin.rotation.x = ws.angle;
+    w.wheel.userData.spin.rotation.x = (w.sign ?? 1) * ws.angle;
   }
   if (ud.tailMat) ud.tailMat.emissiveIntensity = v.brake > 0.05 ? 2.4 : 0.3;
 }

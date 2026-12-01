@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>glTF car loader test</title></head>
+<body style="margin:0"><script type="module">
+// Dev check for the glTF car path: exports a procedural car to GLB, loads it back through
+// gltfCar.js (sizing, wheel split, merge, paint) and renders it with spinning/steered wheels.
+import * as THREE from 'three';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { CARS } from '../src/data/cars.js';
+import { MODELS } from '../src/data/carModels.js';
+import { buildCar } from '../src/render/carModel.js';
+import { loadCarModel, instantiate } from '../src/render/gltfCar.js';
+import { updateCar } from '../src/render/carMesh.js';
+const q = new URLSearchParams(location.search);
+const car = CARS.find((c) => c.id === (q.get('car') ?? 'camry-se-2023'));
+const src = buildCar(car, '#888888', 'high');
+src.remove(src.children.find((c) => c.geometry?.type === 'PlaneGeometry'));
+const glb = await new GLTFExporter().parseAsync(src, { binary: true });
+MODELS[car.id] = { file: URL.createObjectURL(new Blob([glb])), yaw: +(q.get('yaw') ?? 0) };
+const ok = await loadCarModel(car, '');
+const g = instantiate(car, '#1060d0');
+const r = new THREE.WebGLRenderer({ antialias: true });
+r.setSize(900, 520); r.toneMapping = THREE.ACESFilmicToneMapping; r.shadowMap.enabled = true;
+document.body.appendChild(r.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0xd8dce0);
+scene.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(4, 8, 5); sun.castShadow = true; scene.add(sun);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: 0xb8bcc0 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+scene.add(g);
+const v = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, steer: 0.35, brake: 1, wheels: [0, 1, 2, 3].map(() => ({ angle: 0.6 })) };
+updateCar(g, v);
+const cam = new THREE.PerspectiveCamera(40, 900 / 520, 0.1, 100);
+cam.position.set(4.5, 1.6, 5); cam.lookAt(0, 0.6, 0);
+r.render(scene, cam);
+let meshes = 0; g.traverse((o) => o.isMesh && meshes++);
+document.title = 'ready ' + JSON.stringify({ ok, meshes, paint: !!g.userData.paint, wheels: g.userData.wheels.map((w) => w.wheel.userData.spin.children.length), L: g.userData.length.toFixed(2) });
+</script></body></html>
