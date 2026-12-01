@@ -159,7 +159,7 @@ export class Session {
       if (e.finished && !e.isPlayer) input = { throttle: 0, brake: 0.5, steer: input.steer };
       if (v.wrecked) input = { throttle: 0, brake: 0.3, steer: 0 };
       const held = !racing;
-      if (held) input = { ...input, throttle: e.isPlayer ? input.throttle : 0.3, brake: 1 };
+      if (held) input = { ...input, throttle: e.isPlayer ? input.throttle : 0.3, brake: 1, hold: true };
       e.input = input;
       v.step(dt, input, tr);
       if (held) {

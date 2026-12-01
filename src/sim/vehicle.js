@@ -136,7 +136,7 @@ export class Vehicle {
     let throttle = clamp(input.throttle ?? 0, 0, 1);
     let brake = clamp(input.brake ?? 0, 0, 1);
     if (this.assists.autoShift) {
-      if (this.gear > 0 && brake > 0.3 && throttle < 0.1 && this.u < 0.6) {
+      if (!input.hold && this.gear > 0 && brake > 0.3 && throttle < 0.1 && this.u < 0.6) {
         this.reverseTimer += dt;
         if (this.reverseTimer > 0.35) {
           this.gear = -1;

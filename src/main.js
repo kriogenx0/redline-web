@@ -27,7 +27,11 @@ class App {
     this.sound.volume = this.store.data.settings.volume;
     this.sound.muted = this.store.data.settings.muted;
     this.input = new Input();
-    if (coarse) this.input.attachTouch(document.body);
+    this.touchMode = coarse || 'ontouchstart' in window;
+    if (this.touchMode) {
+      document.body.classList.add('touch-ui');
+      this.input.attachTouch(document.body);
+    }
     this.hud = new Hud($('#hud'));
     this.panel = $('#panel');
     this.screen = 'home';
@@ -55,6 +59,7 @@ class App {
     this.panel.hidden = false;
     this.updateMoney();
     this[`show_${screen}`]();
+    this.panel.scrollTop = 0;
   }
 
   showCar(entry, carOverride) {

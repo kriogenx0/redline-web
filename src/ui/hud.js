@@ -23,7 +23,8 @@ export class Hud {
         <div class="tach"><i></i></div>
         <div class="bars"></div>
       </div>
-      <div class="hint">Arrows/WASD drive · Space handbrake · Q/E shift · N nitrous · C camera · R reset · Esc pause</div>`;
+      <div class="hint">Arrows/WASD drive · Space handbrake · Q/E shift · N nitrous · C camera · R reset · Esc pause</div>
+      <div class="rotate">Turn your phone sideways for a better view</div>`;
     this.q = (s) => this.el.querySelector(s);
     this.mapCanvas = this.q('.minimap');
     this.drawMapBase();

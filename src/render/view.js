@@ -200,6 +200,7 @@ export class View {
   }
 
   updateCamera(dt, session) {
+    if (this.camera.view) this.camera.clearViewOffset();
     const player = this.cars.find((c) => c.entrant.isPlayer) ?? this.cars[0];
     if (!player) return;
     const v = player.entrant.vehicle;
@@ -323,7 +324,15 @@ export class View {
 
   showroomFrame(dt) {
     this.orbit += dt * 0.25;
-    const r = 7.2;
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    const narrow = w <= 700;
+    const sheet = document.getElementById('panel');
+    const covered = narrow && sheet && !sheet.hidden ? sheet.getBoundingClientRect().height / h : 0;
+    const side = !narrow && sheet && !sheet.hidden ? (sheet.getBoundingClientRect().right + 16) / w : 0;
+    // shift the picture so the car sits in the visible part of the screen
+    this.camera.setViewOffset(w, h, -side * w * 0.5, covered * h * 0.5, w, h);
+    const r = w < h ? 9.5 : 7.2;
     this.camera.position.set(Math.sin(this.orbit) * r, 2.1, Math.cos(this.orbit) * r);
     this.camera.lookAt(0, 0.7, 0);
     this.camera.fov = 45;
