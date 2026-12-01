@@ -1,0 +1,53 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Car model check</title>
+<style>body{margin:0;background:#cfd3d8;font:12px sans-serif}canvas{display:block}</style></head>
+<body><script type="module">
+// Dev page: renders one car (?car=id&color=hex&view=side|front|rear|q|qr) on a studio backdrop.
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { CARS } from '../src/data/cars.js';
+import { buildCar } from '../src/render/carModel.js';
+const q = new URLSearchParams(location.search);
+const car = CARS.find((c) => c.id === q.get('car')) ?? CARS[0];
+const view = q.get('view') ?? 'q';
+const W = +(q.get('w') ?? 900), H = +(q.get('h') ?? 520);
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+r.setSize(W, H); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 0.95;
+r.shadowMap.enabled = true;
+document.body.appendChild(r.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xd8dce0);
+scene.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(4, 8, 5); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4 });
+scene.add(sun, new THREE.HemisphereLight(0xffffff, 0x888888, 0.5));
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: 0xb8bcc0, roughness: 0.9 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const g = buildCar(car, '#' + (q.get('color') ?? car.color?.replace('#', '') ?? 'c22'), 'high');
+g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+// center on the body
+const box = new THREE.Box3().setFromObject(g.userData.bodyGroup);
+const c = box.getCenter(new THREE.Vector3());
+g.position.x -= c.x; g.position.z -= c.z;
+scene.add(g);
+const L = g.userData.length, Hh = g.userData.height;
+let cam;
+if (view === 'side' || view === 'front' || view === 'rear' || view === 'top') {
+  const s = view === "side" || view === "top" ? L * 0.3 : 1.25;
+  cam = new THREE.OrthographicCamera(-s * W / H, s * W / H, s, -s, 0.1, 50);
+  if (view === 'side') cam.position.set(20, Hh / 2, 0);
+  else if (view === 'top') { cam.position.set(0, 20, 0.001); cam.up.set(1, 0, 0); }
+  else cam.position.set(0, Hh / 2, view === 'front' ? 20 : -20);
+  cam.lookAt(cam.position.x === 20 ? 0 : 0, Hh / 2, 0);
+  if (view === 'top') { cam.lookAt(0, 0, 0); } else { cam.position.y = Hh / 2; cam.lookAt(0, Hh / 2, 0); }
+  cam.updateProjectionMatrix();
+} else {
+  cam = new THREE.PerspectiveCamera(+(q.get('fov') ?? 42), W / H, 0.1, 100);
+  const a = view === 'qr' ? -2.4 : 0.75;
+  const d = +(q.get('d') ?? L * 1.3);
+  cam.position.set(Math.sin(a) * d, +(q.get('ch') ?? 1.3), Math.cos(a) * d);
+  cam.lookAt(0, Hh * 0.42, 0);
+}
+r.render(scene, cam);
+document.title = 'ready';
+</script></body></html>
