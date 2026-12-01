@@ -15,7 +15,7 @@ npm run build      # static site in dist/
 
 ## What's in it
 
-- **Cars:** Camry, Corolla, Civic, Accord, RAV4, F-150, Silverado, Mustang GT, MX-5 and Golf GTI, with published power, torque, weights, gear ratios and drivetrains.
+- **Cars:** 17 cars people race and modify: AE86, MX-5, S2000, Silvia S15, Civic Type R, WRX STI, Lancer Evo IX, RX-7, Supra Mk4, GR Supra, Skyline GT-R R34, GT-R R35, Mustang GT, Challenger SRT, M3 E46, Corvette C7 and 911 GT3, with published power, torque, weights, gear ratios, drivetrains and dimensions. Detailed 3D models (openly licensed, credited below) load when available; otherwise a procedural model stands in.
 - **Upgrades:** engine builds, intake and exhaust, turbo kits (also on naturally aspirated cars), ECU, nitrous, weight reduction, suspension (including rally long-travel), eight tire types, close-ratio and sequential gearboxes, limited-slip diffs, AWD conversion, brakes and aero. Tuning for final drive, brake bias and downforce.
 - **Physics:** four-wheel combined-slip tire model, load transfer, engine torque curves with turbo lag, gearbox and clutch, open and limited-slip diffs, aero, ABS, traction control, stability help, loose surfaces, banking and hills, damage.
 - **Venues:** 40 real road and street circuits (outlines from [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits), MIT), 34 US paved and dirt ovals built from their published length and banking, 19 drag strips, and generated rally stages, rallycross, off-road parks, figure eights, autocross lots, hill climbs, a drift pad and derby arenas.

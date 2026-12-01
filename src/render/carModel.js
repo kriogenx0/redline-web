@@ -242,8 +242,24 @@ export function buildWheel(d, quality) {
 }
 
 // ---------- body ----------
+const fitted = new Map();
+// The traced design for a car, or the generic one for its body type stretched to the car's
+// published dimensions.
 export function designFor(car) {
-  return DESIGNS[car.id] ?? GENERIC[car.body] ?? GENERIC.sedan;
+  if (DESIGNS[car.id]) return DESIGNS[car.id];
+  const g = GENERIC[car.body] ?? GENERIC.sedan;
+  const dm = car.dims;
+  if (!dm) return g;
+  if (!fitted.has(car.id)) {
+    const k = dm.H / g.H;
+    const sy = (pts) => pts.map(([f, y]) => [f, y * k]);
+    fitted.set(car.id, {
+      ...g, L: dm.L, W: dm.W, H: dm.H, WB: car.wheelbase, fOH: dm.fOH, wheelD: dm.tireD, tireW: dm.tireW,
+      clear: g.clear * k, spoiler: g.spoiler && [g.spoiler[0], g.spoiler[1] * k, g.spoiler[2], g.spoiler[3]], top: sy(g.top), bottom: g.bottom && sy(g.bottom), glass: g.glass && sy(g.glass), track: undefined,
+      face: { ...g.face, lights: g.face?.lights && [g.face.lights[0], g.face.lights[1], g.face.lights[2] * k, g.face.lights[3], g.face.lights[4], g.face.lights[5]] },
+    });
+  }
+  return fitted.get(car.id);
 }
 
 function buildTemplate(car, color, quality) {

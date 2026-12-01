@@ -23,8 +23,9 @@ function zeroToSixty(car, parts = {}) {
   return t;
 }
 
-test('ten starter cars with sane published power', () => {
-  assert.equal(CARS.length, 10);
+test('the roster has sane published power', () => {
+  assert.equal(CARS.length, 17);
+  assert.equal(new Set(CARS.map((c) => c.id)).size, CARS.length);
   for (const c of CARS) {
     const hp = peakPower(buildSpec(c, {})).hp;
     assert.ok(Math.abs(hp - c.hp) / c.hp < 0.08, `${c.model} ${hp} vs ${c.hp}`);
@@ -32,15 +33,15 @@ test('ten starter cars with sane published power', () => {
 });
 
 test('0-60 times are in a realistic range', () => {
-  const must = zeroToSixty(carById('mustang-gt-2022'));
-  const corolla = zeroToSixty(carById('corolla-le-2023'));
+  const must = zeroToSixty(carById('mustang-gt-2017'));
+  const ae86 = zeroToSixty(carById('ae86-trueno-1986'));
   assert.ok(must > 3.8 && must < 6.0, `Mustang ${must}`);
-  assert.ok(corolla > 7.5 && corolla < 10.5, `Corolla ${corolla}`);
-  assert.ok(must < corolla);
+  assert.ok(ae86 > 7.0 && ae86 < 10.5, `AE86 ${ae86}`);
+  assert.ok(must < ae86);
 });
 
 test('upgrades add power and lower lap-time potential', () => {
-  const car = carById('civic-lx-2023');
+  const car = carById('civic-type-r-fk8-2019');
   const stock = buildSpec(car, {});
   const built = buildSpec(car, { engine: 3, turbo: 2, exhaust: 2, ecu: 1, tires: 3 });
   assert.ok(peakPower(built).hp > peakPower(stock).hp * 1.6);
@@ -49,7 +50,7 @@ test('upgrades add power and lower lap-time potential', () => {
 });
 
 test('every part level builds a valid spec', () => {
-  const car = carById('golf-gti-mk7-2018');
+  const car = carById('wrx-sti-gd-2004');
   for (const [k, p] of Object.entries(PARTS)) {
     p.levels.forEach((_, i) => {
       const s = buildSpec(car, { [k]: i });
@@ -59,7 +60,7 @@ test('every part level builds a valid spec', () => {
 });
 
 test('braking from 60 mph stops in a realistic distance', () => {
-  const sp = buildSpec(carById('camry-se-2023'), {});
+  const sp = buildSpec(carById('s2000-ap2-2006'), {});
   const v = new Vehicle(sp);
   v.u = 26.82;
   for (const w of v.wheels) w.w = v.u / sp.radius;
@@ -70,7 +71,7 @@ test('braking from 60 mph stops in a realistic distance', () => {
 });
 
 test('gravel has less grip than tarmac', () => {
-  const sp = buildSpec(carById('camry-se-2023'), {});
+  const sp = buildSpec(carById('s2000-ap2-2006'), {});
   const stopOn = (surface) => {
     const tr = new Track({ kind: 'drag', closed: false, points: [[0, -50], [0, 2000]], width: 40, surface, walls: false });
     const v = new Vehicle(sp, { x: 0, z: 0 });

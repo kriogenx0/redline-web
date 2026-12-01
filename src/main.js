@@ -46,6 +46,11 @@ class App {
   async init() {
     this.venues = await loadVenues('./');
     this.go(this.store.data.garage.length ? 'home' : 'dealer');
+    if (this.store.data.refunded) {
+      this.toast('New car lineup', `${this.store.data.refunded} retired car(s) refunded`, 4000);
+      delete this.store.data.refunded;
+      this.store.save();
+    }
     requestAnimationFrame((t) => this.tick(t));
     // swap in the detailed model when it arrives for the car on show
     onModelReady((id) => {
@@ -336,7 +341,7 @@ class App {
 
   show_settings() {
     const s = this.store.data.settings;
-    this.showCar(this.store.car, this.store.car ? null : CARS[7]);
+    this.showCar(this.store.car, this.store.car ? null : carById('supra-mk4-1994'));
     this.panel.innerHTML = `
       <h1>Settings</h1>
       <label class="field">Graphics <select id="gfx">${['low', 'medium', 'high'].map((q) => `<option value="${q}" ${q === this.view.quality ? 'selected' : ''}>${q[0].toUpperCase() + q.slice(1)}</option>`).join('')}</select></label>

@@ -1,6 +1,7 @@
 // Saved progress in localStorage: money, garage, records and settings.
 import { stockParts } from './data/parts.js';
 import { defaultTune } from './sim/spec.js';
+import { carById, RETIRED } from './data/cars.js';
 
 const KEY = 'redline.v2';
 
@@ -28,7 +29,16 @@ export class Store {
       if (raw) {
         const d = JSON.parse(raw);
         const base = newProfile();
-        return { ...base, ...d, settings: { ...base.settings, ...d.settings }, race: { ...base.race, ...d.race }, stats: { ...base.stats, ...d.stats } };
+        const data = { ...base, ...d, settings: { ...base.settings, ...d.settings }, race: { ...base.race, ...d.race }, stats: { ...base.stats, ...d.stats } };
+        // cars that left the roster: refund what they cost and drop them
+        const gone = (data.garage ?? []).filter((e) => !carById(e.carId));
+        if (gone.length) {
+          for (const e of gone) data.money += RETIRED[e.carId] ?? 20000;
+          data.garage = data.garage.filter((e) => carById(e.carId));
+          if (!data.garage.some((e) => e.uid === data.selected)) data.selected = data.garage[0]?.uid ?? null;
+          data.refunded = gone.length;
+        }
+        return data;
       }
     } catch (e) {
       console.warn('Could not read save', e);
