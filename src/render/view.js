@@ -91,6 +91,11 @@ export class View {
     sky2.material.uniforms.turbidity.value = s.turbidity;
     sky2.material.uniforms.rayleigh.value = s.rayleigh;
     envScene.add(sky2);
+    // ground in the reflections: cars show a horizon line instead of mirroring sky underneath
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(900, 32), new THREE.MeshBasicMaterial({ color: theme === 'snow' ? 0xcfd6de : theme === 'desert' ? 0x6e5a3e : theme === 'city' ? 0x3a3c40 : 0x34402c }));
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -2;
+    envScene.add(ground);
     if (this.envRT) this.envRT.dispose();
     this.envRT = this.pmrem.fromScene(envScene, 0, 0.1, 2000);
     this.scene.environment = this.envRT.texture;
@@ -291,7 +296,7 @@ export class View {
   // Turntable view of a single car for the garage.
   showroom(spec, color) {
     this.clear();
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.4, metalness: 0.1 }));
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.22, metalness: 0.2 }));
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     const g = new THREE.Group();

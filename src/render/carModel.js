@@ -14,7 +14,7 @@ function M() {
   mats.black = new THREE.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.55, metalness: 0.1 });
   mats.trim = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.75 });
   mats.liner = new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 1, side: THREE.DoubleSide });
-  mats.glass = new THREE.MeshPhysicalMaterial({ color: 0x10161c, metalness: 0.2, roughness: 0.04, clearcoat: 1, envMapIntensity: 1.2 });
+  mats.glass = new THREE.MeshPhysicalMaterial({ color: 0x0b1116, metalness: 0.3, roughness: 0.02, clearcoat: 1, envMapIntensity: 2.2 });
   mats.chrome = new THREE.MeshStandardMaterial({ color: 0xe8e8e8, metalness: 1, roughness: 0.12 });
   mats.head = new THREE.MeshStandardMaterial({ color: 0x8a949e, metalness: 1, roughness: 0.12, emissive: 0xdde8ff, emissiveIntensity: 0.04 });
   mats.drl = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.2 });
@@ -295,7 +295,7 @@ function buildTemplate(car, color, quality) {
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
-  const paint = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(color), metalness: d.metallic ?? 0.35, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 0.9 });
+  const paint = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(color), metalness: d.metallic ?? 0.5, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.8 });
 
   // ---- lower body ----
   const N = quality === 'low' ? 70 : 140;

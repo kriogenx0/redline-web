@@ -158,7 +158,7 @@ function prepare(scene, car, m) {
   const lightRe = m.lights ? new RegExp(m.lights, 'i') : /(tail|brake|rear_?light|stop_?light|taillight)/i;
   const tails = [...area.keys()].filter((mt) => lightRe.test(mt.name));
   for (const mt of [...area.keys()]) {
-    if (mt.isMeshStandardMaterial) mt.envMapIntensity = glassRe.test(mt.name) ? 1.2 : 1;
+    if (mt.isMeshStandardMaterial) mt.envMapIntensity = /glass|window|windscreen/i.test(mt.name) ? 2.2 : /chrome|metal|rim|wheel/i.test(mt.name) ? 1.8 : 1.3;
   }
   // merge to one mesh per material: models often have hundreds of parts
   merge(body);
@@ -257,8 +257,8 @@ export function instantiate(car, color) {
   const g = t.clone(true);
   const map = new Map();
   for (const p of t.userData.paints) {
-    const c = p.clone();
-    c.color = new THREE.Color(color);
+    // real car paint: metallic base under a glossy clearcoat
+    const c = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(color), metalness: 0.5, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.8, normalMap: p.normalMap ?? null, side: p.side });
     map.set(p, c);
   }
   const tails = [];
