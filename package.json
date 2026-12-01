@@ -1,0 +1,20 @@
+{
+  "name": "redline",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "description": "Redline: an in-browser driving simulator with real tracks, tuning and many race types.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test test/*.test.js",
+    "import-tracks": "node scripts/import-tracks.js"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "vite": "6.4.6"
+  }
+}

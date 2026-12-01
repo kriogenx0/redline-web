@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Redline</title>
+    <meta name="description" content="Redline: an in-browser driving simulator. Real tracks, ten everyday cars to tune, and every kind of racing." />
+    <meta name="theme-color" content="#0f1114" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='28' fill='%23111'/><path d='M14 40a18 18 0 1 1 36 0' stroke='%23fff' stroke-width='4' fill='none'/><path d='M32 40 46 22' stroke='%23e3262e' stroke-width='5' stroke-linecap='round'/></svg>" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <header id="bar">
+      <div class="brand" data-go="home"><span class="dial"></span>Redline</div>
+      <nav>
+        <button data-go="race">Race</button>
+        <button data-go="garage">Garage</button>
+        <button data-go="dealer">Dealer</button>
+        <button data-go="settings">Settings</button>
+      </nav>
+      <div class="money" id="money"></div>
+    </header>
+    <main id="panel"></main>
+    <div id="hud" hidden></div>
+    <div id="toast"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

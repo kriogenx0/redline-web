@@ -1,0 +1,478 @@
+// The 3D view: renderer, sky and lighting, cameras, cars, effects.
+import * as THREE from 'three';
+import { Sky } from 'three/addons/objects/Sky.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { buildWorld, setTreeLights } from './world.js';
+import { createCar, updateCar } from './carMesh.js';
+
+export const QUALITY = {
+  low: { name: 'Low', pixels: 1, shadow: 1024, shadows: true, aa: false },
+  medium: { name: 'Medium', pixels: 1.25, shadow: 2048, shadows: true, aa: true },
+  high: { name: 'High', pixels: 1.6, shadow: 4096, shadows: true, aa: true },
+};
+
+const SUN = {
+  green: { elev: 38, azim: 140, exposure: 0.55, turbidity: 6, rayleigh: 1.6 },
+  desert: { elev: 52, azim: 200, exposure: 0.5, turbidity: 10, rayleigh: 1.0 },
+  snow: { elev: 22, azim: 160, exposure: 0.45, turbidity: 3, rayleigh: 1.8 },
+  city: { elev: 14, azim: 250, exposure: 0.6, turbidity: 8, rayleigh: 2.4 },
+};
+
+export class View {
+  constructor(canvas, quality = 'high') {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 6000);
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.sky = new Sky();
+    this.sky.scale.setScalar(10000);
+    this.scene.add(this.sky);
+    this.sun = new THREE.DirectionalLight(0xfff1dd, 3.0);
+    this.sun.castShadow = true;
+    this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
+    this.hemi = new THREE.HemisphereLight(0xbfd9ff, 0x4a5a3a, 0.6);
+    this.scene.add(this.hemi);
+    this.cars = [];
+    this.camMode = 0;
+    this.camPos = new THREE.Vector3();
+    this.camLook = new THREE.Vector3();
+    this.skids = new Skids(this.scene);
+    this.smoke = new Smoke(this.scene);
+    this.setQuality(quality);
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+  }
+
+  setQuality(q) {
+    this.quality = QUALITY[q] ? q : 'high';
+    const Q = QUALITY[this.quality];
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Q.pixels));
+    this.sun.shadow.mapSize.set(Q.shadow, Q.shadow);
+    if (this.sun.shadow.map) {
+      this.sun.shadow.map.dispose();
+      this.sun.shadow.map = null;
+    }
+    this.resize();
+  }
+
+  resize() {
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  setTheme(theme) {
+    const s = SUN[theme] ?? SUN.green;
+    const u = this.sky.material.uniforms;
+    u.turbidity.value = s.turbidity;
+    u.rayleigh.value = s.rayleigh;
+    u.mieCoefficient.value = 0.005;
+    u.mieDirectionalG.value = 0.8;
+    const phi = THREE.MathUtils.degToRad(90 - s.elev);
+    const theta = THREE.MathUtils.degToRad(s.azim);
+    this.sunDir = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);
+    u.sunPosition.value.copy(this.sunDir);
+    this.renderer.toneMappingExposure = s.exposure;
+    this.sun.color.set(s.elev < 20 ? 0xffd2a0 : 0xfff1dd);
+    this.sun.intensity = s.elev < 20 ? 2.2 : 3.0;
+    // reflections from the sky
+    const envScene = new THREE.Scene();
+    const sky2 = new Sky();
+    sky2.scale.setScalar(1000);
+    Object.assign(sky2.material.uniforms.sunPosition.value, this.sunDir);
+    sky2.material.uniforms.turbidity.value = s.turbidity;
+    sky2.material.uniforms.rayleigh.value = s.rayleigh;
+    envScene.add(sky2);
+    if (this.envRT) this.envRT.dispose();
+    this.envRT = this.pmrem.fromScene(envScene, 0, 0.1, 2000);
+    this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 0.45;
+    this.hemi.groundColor.set(theme === 'snow' ? 0xd0d8e0 : theme === 'desert' ? 0x8a7350 : 0x4a5a3a);
+    this.scene.fog = new THREE.Fog(theme === 'desert' ? 0xd8c9a8 : theme === 'snow' ? 0xdfe6ee : 0xb8cde0, 600, 3200);
+  }
+
+  // Load a track and the entrants' cars.
+  load(track, venue, entrants) {
+    this.clear();
+    const { root, theme } = buildWorld(track, venue, this.quality);
+    this.world = root;
+    this.scene.add(root);
+    this.setTheme(theme);
+    this.track = track;
+    this.cars = entrants.map((e) => {
+      const g = createCar(e.vehicle.spec, e.color, this.quality);
+      g.traverse((o) => {
+        if (o.isMesh) o.castShadow = o.castShadow && (e.isPlayer || this.quality !== 'low');
+      });
+      this.scene.add(g);
+      return { group: g, entrant: e };
+    });
+    this.cones = null;
+  }
+
+  setCones(cones) {
+    if (!cones.length) return;
+    const geo = new THREE.ConeGeometry(0.22, 0.6, 10);
+    geo.translate(0, 0.3, 0);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xff6a00, roughness: 0.6 });
+    this.cones = new THREE.InstancedMesh(geo, mat, cones.length);
+    this.cones.castShadow = true;
+    this.scene.add(this.cones);
+    this.coneData = cones;
+  }
+
+  setGhost(spec, color = '#88ccff') {
+    if (this.ghost) this.scene.remove(this.ghost);
+    this.ghost = createCar(spec, color, 'low');
+    this.ghost.traverse((o) => {
+      if (o.isMesh) {
+        o.material = o.material.clone();
+        o.material.transparent = true;
+        o.material.opacity = 0.35;
+        o.castShadow = false;
+        o.material.depthWrite = false;
+      }
+    });
+    this.ghost.visible = false;
+    this.scene.add(this.ghost);
+  }
+
+  clear() {
+    if (this.world) {
+      this.scene.remove(this.world);
+      disposeTree(this.world);
+    }
+    for (const c of this.cars) {
+      this.scene.remove(c.group);
+      disposeTree(c.group);
+    }
+    if (this.cones) this.scene.remove(this.cones);
+    if (this.ghost) this.scene.remove(this.ghost);
+    this.ghost = null;
+    this.cars = [];
+    this.skids.clear();
+    this.smoke.clear();
+  }
+
+  cycleCamera() {
+    this.camMode = (this.camMode + 1) % 4;
+    this.camInit = false;
+  }
+
+  frame(dt, session) {
+    for (const c of this.cars) {
+      updateCar(c.group, c.entrant.vehicle);
+      const v = c.entrant.vehicle;
+      // tire marks and smoke
+      for (let i = 0; i < 4; i++) {
+        const w = v.wheels[i];
+        const sliding = w.slip > (w.surface.loose ? 2.5 : 3.2) && v.speed > 2;
+        const [wx, wz] = v.toWorld(i < 2 ? v.spec.a : -v.spec.b, (i % 2 === 0 ? 1 : -1) * v.spec.track * 0.5);
+        this.skids.add(c, i, wx, v.y + 0.12, wz, sliding, w.surface.loose);
+        if (sliding && Math.random() < dt * 30) this.smoke.emit(wx, v.y + 0.3, wz, w.surface.loose ? w.surface.kind : 'smoke', Math.min(1, w.slip / 10));
+        else if (w.surface.loose && v.speed > 8 && Math.random() < dt * 8) this.smoke.emit(wx, v.y + 0.2, wz, w.surface.kind, 0.4);
+      }
+      if (v.wrecked && Math.random() < dt * 6) this.smoke.emit(v.x, v.y + 1, v.z, 'wreck', 1);
+    }
+    if (this.cones && this.coneData) {
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion();
+      const one = new THREE.Vector3(1, 1, 1);
+      this.coneData.forEach((c, i) => {
+        q.setFromEuler(new THREE.Euler(c.hit ? Math.PI / 2 : 0, c.spin, 0));
+        m.compose(new THREE.Vector3(c.x, c.hit ? 0.2 : 0, c.z), q, one);
+        this.cones.setMatrixAt(i, m);
+      });
+      this.cones.instanceMatrix.needsUpdate = true;
+    }
+    if (session?.mode === 'drag' && this.world) setTreeLights(this.world, session.tree.stage, session.tree.foul);
+    this.smoke.update(dt);
+    this.updateCamera(dt, session);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  updateCamera(dt, session) {
+    const player = this.cars.find((c) => c.entrant.isPlayer) ?? this.cars[0];
+    if (!player) return;
+    const v = player.entrant.vehicle;
+    const [fx, fz] = v.forward;
+    const g = player.group.userData;
+    const speed = v.speed;
+    let pos;
+    let look;
+    const mode = this.camMode;
+    if (mode === 0 || mode === 3) {
+      // chase cam follows the velocity direction a bit so slides look right
+      const [vx, vz] = v.worldVelocity();
+      let dx = fx;
+      let dz = fz;
+      if (speed > 3 && v.u > 0) {
+        dx = fx * 0.7 + (vx / speed) * 0.3;
+        dz = fz * 0.7 + (vz / speed) * 0.3;
+        const l = Math.hypot(dx, dz);
+        dx /= l;
+        dz /= l;
+      }
+      const dist = mode === 0 ? 5.2 + g.length * 0.55 + speed * 0.025 : 11 + g.length;
+      const h = mode === 0 ? 1.6 + g.height * 0.55 : 4.2;
+      pos = new THREE.Vector3(v.x - dx * dist, v.y + h, v.z - dz * dist);
+      look = new THREE.Vector3(v.x + fx * 3, v.y + g.height * 0.6, v.z + fz * 3);
+      const k = 1 - Math.exp(-dt * (mode === 0 ? 9 : 5));
+      if (!this.camInit) {
+        this.camPos.copy(pos);
+        this.camLook.copy(look);
+        this.camInit = true;
+      }
+      this.camPos.lerp(pos, k);
+      this.camLook.lerp(look, 1 - Math.exp(-dt * 14));
+      // keep above ground
+      if (this.track?.heightAt) {
+        const gy = this.track.heightAt(this.camPos.x, this.camPos.z, (this.camHint ??= { i: -1 }));
+        if (this.camPos.y < gy + 0.8) this.camPos.y = gy + 0.8;
+      }
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+      this.camera.fov = 58 + Math.min(14, speed * 0.16);
+    } else if (mode === 1) {
+      // hood
+      const p = new THREE.Vector3(0, g.height * 0.72, 0.4).applyMatrix4(player.group.matrixWorld);
+      const l = new THREE.Vector3(0, g.height * 0.62, 20).applyMatrix4(player.group.matrixWorld);
+      this.camera.position.copy(p);
+      this.camera.lookAt(l);
+      this.camera.fov = 70;
+      this.camInit = false;
+    } else {
+      // bumper
+      const p = new THREE.Vector3(0, 0.55, g.length / 2 + 0.1).applyMatrix4(player.group.matrixWorld);
+      const l = new THREE.Vector3(0, 0.5, 30).applyMatrix4(player.group.matrixWorld);
+      this.camera.position.copy(p);
+      this.camera.lookAt(l);
+      this.camera.fov = 75;
+      this.camInit = false;
+    }
+    this.camera.updateProjectionMatrix();
+    // shadows follow the camera target
+    const tgt = new THREE.Vector3(v.x + fx * 25, v.y, v.z + fz * 25);
+    this.sun.target.position.copy(tgt);
+    this.sun.position.copy(tgt).addScaledVector(this.sunDir ?? new THREE.Vector3(0.5, 1, 0.3), 200);
+    const sc = this.sun.shadow.camera;
+    const ext = this.quality === 'low' ? 60 : 90;
+    sc.left = -ext;
+    sc.right = ext;
+    sc.top = ext;
+    sc.bottom = -ext;
+    sc.near = 10;
+    sc.far = 500;
+    sc.updateProjectionMatrix();
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.04;
+  }
+
+  updateGhost(sample) {
+    if (!this.ghost) return;
+    if (!sample) {
+      this.ghost.visible = false;
+      return;
+    }
+    this.ghost.visible = true;
+    this.ghost.position.set(sample[0], sample[1], sample[2]);
+    this.ghost.rotation.set(0, sample[3], 0);
+  }
+
+  // Turntable view of a single car for the garage.
+  showroom(spec, color) {
+    this.clear();
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.4, metalness: 0.1 }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    const g = new THREE.Group();
+    g.add(floor);
+    this.world = g;
+    this.scene.add(g);
+    this.setTheme('city');
+    this.scene.fog = null;
+    if (!this.roomEnv) this.roomEnv = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = this.roomEnv;
+    this.scene.environmentIntensity = 0.9;
+    this.renderer.toneMappingExposure = 0.9;
+    const car = createCar(spec, color, this.quality);
+    this.scene.add(car);
+    this.cars = [{ group: car, entrant: null }];
+    this.showcar = car;
+    this.sunDir = new THREE.Vector3(0.35, 1, 0.45).normalize();
+    this.sun.intensity = 2.2;
+    this.sun.color.set(0xffffff);
+    this.sun.target.position.set(0, 0, 0);
+    this.sun.position.copy(this.sunDir).multiplyScalar(50);
+    const sc = this.sun.shadow.camera;
+    sc.left = sc.bottom = -8;
+    sc.right = sc.top = 8;
+    sc.near = 1;
+    sc.far = 120;
+    sc.updateProjectionMatrix();
+    this.orbit = this.orbit ?? 0.7;
+  }
+
+  showroomFrame(dt) {
+    this.orbit += dt * 0.25;
+    const r = 7.2;
+    this.camera.position.set(Math.sin(this.orbit) * r, 2.1, Math.cos(this.orbit) * r);
+    this.camera.lookAt(0, 0.7, 0);
+    this.camera.fov = 45;
+    this.camera.updateProjectionMatrix();
+    this.renderer.render(this.scene, this.camera);
+  }
+}
+
+function disposeTree(o) {
+  o.traverse((c) => {
+    if (c.geometry) c.geometry.dispose();
+  });
+}
+
+// Tire marks: a ring buffer of quads per wheel.
+class Skids {
+  constructor(scene) {
+    this.max = 4000;
+    const geo = new THREE.BufferGeometry();
+    this.pos = new Float32Array(this.max * 6 * 3);
+    this.col = new Float32Array(this.max * 6 * 4);
+    geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(this.col, 4));
+    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
+    this.mesh = new THREE.Mesh(geo, mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 2;
+    scene.add(this.mesh);
+    this.head = 0;
+    this.last = new Map();
+  }
+  clear() {
+    this.pos.fill(0);
+    this.col.fill(0);
+    this.head = 0;
+    this.last.clear();
+    this.mesh.geometry.attributes.position.needsUpdate = true;
+    this.mesh.geometry.attributes.color.needsUpdate = true;
+  }
+  add(car, wheel, x, y, z, on, loose) {
+    const key = car.group.id * 4 + wheel;
+    const prev = this.last.get(key);
+    if (!on) {
+      this.last.delete(key);
+      return;
+    }
+    if (!prev) {
+      this.last.set(key, [x, y, z]);
+      return;
+    }
+    const dx = x - prev[0];
+    const dz = z - prev[2];
+    const d = Math.hypot(dx, dz);
+    if (d < 0.35) return;
+    const w = 0.13;
+    const nx = (-dz / d) * w;
+    const nz = (dx / d) * w;
+    const i = this.head;
+    this.head = (this.head + 1) % this.max;
+    const p = this.pos;
+    const o = i * 18;
+    const quad = [
+      [prev[0] + nx, prev[1], prev[2] + nz],
+      [prev[0] - nx, prev[1], prev[2] - nz],
+      [x + nx, y, z + nz],
+      [prev[0] - nx, prev[1], prev[2] - nz],
+      [x - nx, y, z - nz],
+      [x + nx, y, z + nz],
+    ];
+    quad.forEach((q, k) => p.set(q, o + k * 3));
+    const c = loose ? [0.25, 0.18, 0.1, 0.4] : [0.03, 0.03, 0.03, 0.55];
+    for (let k = 0; k < 6; k++) this.col.set(c, i * 24 + k * 4);
+    this.mesh.geometry.attributes.position.needsUpdate = true;
+    this.mesh.geometry.attributes.color.needsUpdate = true;
+    this.last.set(key, [x, y, z]);
+  }
+}
+
+// Tire smoke and dust as billboards.
+class Smoke {
+  constructor(scene) {
+    this.max = 500;
+    const geo = new THREE.BufferGeometry();
+    this.pos = new Float32Array(this.max * 3);
+    this.colors = new Float32Array(this.max * 4);
+    this.sizes = new Float32Array(this.max);
+    geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(this.colors, 4));
+    geo.setAttribute('size', new THREE.BufferAttribute(this.sizes, 1));
+    const tex = (() => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const grd = g.createRadialGradient(32, 32, 2, 32, 32, 32);
+      grd.addColorStop(0, 'rgba(255,255,255,1)');
+      grd.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grd;
+      g.fillRect(0, 0, 64, 64);
+      return new THREE.CanvasTexture(c);
+    })();
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { map: { value: tex }, scale: { value: 600 } },
+      vertexShader: `attribute float size; attribute vec4 color; varying vec4 vColor;
+        uniform float scale;
+        void main(){ vColor=color; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_PointSize=size*scale/-mv.z; gl_Position=projectionMatrix*mv; }`,
+      fragmentShader: `uniform sampler2D map; varying vec4 vColor;
+        void main(){ vec4 t=texture2D(map, gl_PointCoord); gl_FragColor=vec4(vColor.rgb, vColor.a*t.a); }`,
+      transparent: true,
+      depthWrite: false,
+    });
+    this.points = new THREE.Points(geo, mat);
+    this.points.frustumCulled = false;
+    scene.add(this.points);
+    this.parts = [];
+  }
+  clear() {
+    this.parts = [];
+  }
+  emit(x, y, z, kind, strength) {
+    if (this.parts.length >= this.max) this.parts.shift();
+    const col =
+      kind === 'smoke' ? [0.85, 0.85, 0.85] : kind === 'snow' ? [0.95, 0.97, 1] : kind === 'sand' ? [0.8, 0.7, 0.5] : kind === 'grass' ? [0.45, 0.4, 0.28] : kind === 'wreck' ? [0.15, 0.15, 0.15] : [0.55, 0.45, 0.33];
+    this.parts.push({ x, y, z, vx: (Math.random() - 0.5) * 1.5, vy: 0.8 + Math.random(), vz: (Math.random() - 0.5) * 1.5, life: 0, max: 1.6 + Math.random(), size: 1 + strength, col, a: 0.35 + strength * 0.3 });
+  }
+  update(dt) {
+    const n = this.parts.length;
+    for (let i = 0; i < this.max; i++) {
+      if (i >= n) {
+        this.colors[i * 4 + 3] = 0;
+        this.sizes[i] = 0;
+        continue;
+      }
+      const p = this.parts[i];
+      p.life += dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.vy *= 1 - dt * 0.6;
+      const t = p.life / p.max;
+      this.pos[i * 3] = p.x;
+      this.pos[i * 3 + 1] = p.y;
+      this.pos[i * 3 + 2] = p.z;
+      this.colors.set([...p.col, Math.max(0, p.a * (1 - t))], i * 4);
+      this.sizes[i] = p.size * (1 + t * 3);
+    }
+    this.parts = this.parts.filter((p) => p.life < p.max);
+    const g = this.points.geometry;
+    g.attributes.position.needsUpdate = true;
+    g.attributes.color.needsUpdate = true;
+    g.attributes.size.needsUpdate = true;
+  }
+}
