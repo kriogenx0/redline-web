@@ -163,3 +163,6 @@ body.touch-ui .modal .box { padding: 16px; }
   .stats { grid-template-columns: repeat(4, 1fr); }
   .venues { max-height: 40vh; }
 }
+
+.credit { font-size: 11px; opacity: 0.6; margin-top: 10px; }
+.credit a { color: inherit; }

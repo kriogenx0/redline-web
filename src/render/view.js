@@ -113,9 +113,9 @@ export class View {
     this.setTheme(theme);
     this.track = track;
     this.cars = entrants.map((e) => {
-      const g = createCar(e.vehicle.spec, e.color, this.quality);
+      const g = createCar(e.vehicle.spec, e.color, this.quality, !e.isPlayer || this.quality === 'low');
       g.traverse((o) => {
-        if (o.isMesh) o.castShadow = o.castShadow && (e.isPlayer || this.quality !== 'low');
+        if (o.isMesh) o.castShadow = o.castShadow && (e.isPlayer || (this.quality !== 'low' && !g.userData.model));
       });
       this.scene.add(g);
       return { group: g, entrant: e };
@@ -136,7 +136,7 @@ export class View {
 
   setGhost(spec, color = '#88ccff') {
     if (this.ghost) this.scene.remove(this.ghost);
-    this.ghost = createCar(spec, color, 'low');
+    this.ghost = createCar(spec, color, 'low', true);
     this.ghost.traverse((o) => {
       if (o.isMesh) {
         o.material = o.material.clone();

@@ -10,12 +10,14 @@ import { designFor } from './carModel.js';
 
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
-const templates = new Map(); // id -> template group
-const pending = new Map(); // id -> promise
+const templates = new Map(); // id (or id + ':lod') -> template group
+const pending = new Map(); // same key -> promise
 const listeners = new Set();
+const key = (id, lod) => (lod ? id + ':lod' : id);
 
 export const hasModel = (id) => !!modelFor(id);
-export const modelReady = (id) => templates.has(id);
+// lod: the light version (about 50k triangles) used for rivals on track and on low graphics
+export const modelReady = (id, lod = false) => templates.has(key(id, lod));
 export function onModelReady(cb) {
   listeners.add(cb);
   return () => listeners.delete(cb);
@@ -23,31 +25,34 @@ export function onModelReady(cb) {
 
 // Start (or reuse) loading a car's model. Resolves to true when it is ready, false if the car
 // has no model or it failed to load (the procedural model is used then).
-export function loadCarModel(car, base = './') {
+export function loadCarModel(car, base = './', lod = false) {
   const m = modelFor(car.id);
   if (!m) return Promise.resolve(false);
-  if (templates.has(car.id)) return Promise.resolve(true);
-  if (!pending.has(car.id)) {
+  const k = key(car.id, lod);
+  if (templates.has(k)) return Promise.resolve(true);
+  if (!pending.has(k)) {
+    const file = lod ? m.file.replace('models/', 'models/lod/') : m.file;
     pending.set(
-      car.id,
+      k,
       loader
-        .loadAsync(base + m.file)
+        .loadAsync(base + file)
         .then((gltf) => {
-          templates.set(car.id, prepare(gltf.scene, car, m));
-          for (const cb of listeners) cb(car.id);
+          templates.set(k, prepare(gltf.scene, car, m));
+          for (const cb of listeners) cb(car.id, lod);
           return true;
         })
         .catch((e) => {
-          console.warn('car model failed', car.id, e);
+          console.warn('car model failed', k, e);
           return false;
         }),
     );
   }
-  return pending.get(car.id);
+  return pending.get(k);
 }
 
 const luminance = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-function triArea(geo) {
+
+function triArea(geo, mw) {
   const p = geo.attributes.position;
   if (!p) return 0;
   const idx = geo.index;
@@ -57,29 +62,95 @@ function triArea(geo) {
   const step = Math.max(3, Math.floor(n / 3 / 2000) * 3); // sample large meshes
   for (let i = 0; i + 2 < n; i += step) {
     const i0 = idx ? idx.getX(i) : i, i1 = idx ? idx.getX(i + 1) : i + 1, i2 = idx ? idx.getX(i + 2) : i + 2;
-    a.fromBufferAttribute(p, i0); b.fromBufferAttribute(p, i1); c.fromBufferAttribute(p, i2);
+    a.fromBufferAttribute(p, i0).applyMatrix4(mw); b.fromBufferAttribute(p, i1).applyMatrix4(mw); c.fromBufferAttribute(p, i2).applyMatrix4(mw);
     area += b.sub(a).cross(c.sub(a)).length() / 2;
   }
   return (area * step) / 3;
+}
+
+// Some files put all four wheels (or tires, rims, brakes) in one mesh. Cut those meshes
+// into one per corner so each wheel can spin and steer on its own.
+const wheelRe = /(tire|tyre|rubber|rim|wheel|brake|disc|disk|caliper|calliper|lug|bolt|nut|spoke|hub)/i;
+function splitWheels(scene, d, cgShift, mb, sz) {
+  const todo = [];
+  scene.traverse((o) => {
+    if (!o.isMesh || Array.isArray(o.material) || !o.geometry.index) return;
+    mb.setFromObject(o);
+    mb.getSize(sz);
+    const low = sz.y < d.wheelD * 1.3 && (mb.min.y + mb.max.y) / 2 < d.wheelD * 0.7;
+    if ((wheelRe.test(o.material.name ?? '') || low) && (sz.z > d.WB * 0.5 || sz.x > d.W * 0.5)) todo.push(o);
+  });
+  const v = new THREE.Vector3();
+  for (const o of todo) {
+    const geo = o.geometry, pos = geo.attributes.position, idx = geo.index;
+    const parts = [[], [], [], []];
+    for (let i = 0; i < idx.count; i += 3) {
+      let x = 0, z = 0;
+      for (let k = 0; k < 3; k++) { v.fromBufferAttribute(pos, idx.getX(i + k)).applyMatrix4(o.matrixWorld); x += v.x; z += v.z; }
+      parts[(x > 0 ? 0 : 1) + (z / 3 > cgShift ? 0 : 2)].push(idx.getX(i), idx.getX(i + 1), idx.getX(i + 2));
+    }
+    if (parts.filter((p) => p.length).length < 2) continue;
+    for (const p of parts) {
+      if (!p.length) continue;
+      const g0 = geo.clone();
+      g0.setIndex(p);
+      g0.clearGroups();
+      const g = g0.toNonIndexed();
+      g.computeBoundingBox();
+      g.computeBoundingSphere();
+      const mesh = new THREE.Mesh(g, o.material);
+      mesh.name = o.name + ':part';
+      mesh.position.copy(o.position);
+      mesh.quaternion.copy(o.quaternion);
+      mesh.scale.copy(o.scale);
+      o.parent.add(mesh);
+      mesh.updateMatrixWorld(true);
+    }
+    o.removeFromParent();
+  }
 }
 
 function prepare(scene, car, m) {
   const d = designFor(car);
   // keep the file's own node names out of the way of ours
   scene.traverse((o) => { if (o.name) o.name = 'm:' + o.name; });
+  // baked ground-shadow planes would lift the car off the road (we draw our own blob)
+  const drop = [];
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    if (mats.every((mt) => /shadow|ground|floor|plane/i.test(mt.name ?? '')) || /shadow|ground_?plane/i.test(o.name) || (m.hide && new RegExp(m.hide).test(o.name))) drop.push(o);
+  });
+  for (const o of drop) o.removeFromParent();
   const root = new THREE.Group();
   const body = new THREE.Group();
   body.name = 'body';
   root.add(body);
   const inner = new THREE.Group();
-  inner.add(scene);
+  const upright = new THREE.Group();
+  upright.add(scene);
+  inner.add(upright);
   inner.rotation.y = m.yaw ?? 0;
   body.add(inner);
   root.updateMatrixWorld(true);
   // size to the real length, sit the tires on the ground, center on the wheelbase like the
   // procedural model (so the physics reference point matches)
   let box = new THREE.Box3().setFromObject(inner);
-  const size = box.getSize(new THREE.Vector3());
+  let size = box.getSize(new THREE.Vector3());
+  if (size.y > size.x && size.y > size.z) {
+    // modelled z-up: stand it on its wheels
+    upright.rotation.x = -Math.PI / 2;
+    root.updateMatrixWorld(true);
+    box = new THREE.Box3().setFromObject(inner);
+    size = box.getSize(new THREE.Vector3());
+  }
+  if (size.x > size.z) {
+    // modelled along x: turn it so the length runs along z (m.yaw then picks the end)
+    inner.rotation.y += Math.PI / 2;
+    root.updateMatrixWorld(true);
+    box = new THREE.Box3().setFromObject(inner);
+    size = box.getSize(new THREE.Vector3());
+  }
   const s = (m.scale ?? 1) * (d.L / size.z);
   inner.scale.setScalar(s);
   root.updateMatrixWorld(true);
@@ -100,18 +171,27 @@ function prepare(scene, car, m) {
     [1, -d.WB / 2 + cgShift, false], [-1, -d.WB / 2 + cgShift, false],
   ];
   const groups = hubs.map(() => []);
+  const mb = new THREE.Box3(), c = new THREE.Vector3(), sz = new THREE.Vector3();
+  splitWheels(scene, d, cgShift, mb, sz);
   const meshes = [];
   scene.traverse((o) => { if (o.isMesh) meshes.push(o); });
-  const mb = new THREE.Box3(), c = new THREE.Vector3(), sz = new THREE.Vector3();
+  // candidates: wheel-sized or smaller, low down, out to the side; sorted biggest first
+  const cands = [];
   for (const o of meshes) {
     mb.setFromObject(o);
     mb.getCenter(c);
     mb.getSize(sz);
-    if (sz.y > R * 2.4 || sz.z > R * 2.4 || c.y > R * 1.6) continue;
-    hubs.forEach(([side, z], i) => {
-      if (Math.sign(c.x) === side && Math.abs(c.x) > d.W * 0.25 && Math.abs(c.z - z) < R * 0.8) groups[i].push(o);
-    });
+    if (sz.y > R * 2.6 || sz.z > R * 2.6 || sz.x > d.W * 0.4 || c.y > R * 1.6 || Math.abs(c.x) < d.W * 0.2) continue;
+    cands.push({ o, c: c.clone(), h: Math.max(sz.y, sz.z) });
   }
+  cands.sort((a, b) => b.h - a.h);
+  hubs.forEach(([side, z, front], i) => {
+    const mine = cands.filter((k) => Math.sign(k.c.x) === side && (k.c.z > cgShift) === front && Math.abs(k.c.z - z) < d.WB * 0.35);
+    // the tire is the biggest round thing in that corner; take what sits on its axle
+    const tire = mine.find((k) => k.h > R * 1.4);
+    if (!tire) return;
+    for (const k of mine) if (Math.hypot(k.c.y - tire.c.y, k.c.z - tire.c.z) < R * 0.6) groups[i].push(k.o);
+  });
   const wheels = [];
   const found = groups.every((g) => g.length);
   hubs.forEach(([side, z, front], i) => {
@@ -138,6 +218,29 @@ function prepare(scene, car, m) {
     wheels.push({ holder, wheel, left: side > 0, front, sign: 1 });
   });
 
+  // fix up colours: per-model tints for files that lost their textures, and tires that
+  // came out grey
+  const tints = Object.entries(m.tint ?? {}).map(([re, hex]) => [new RegExp(re, 'i'), hex]);
+  const seen = new Set();
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    for (const mt of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (seen.has(mt) || !mt.color) continue;
+      seen.add(mt);
+      // transmission makes three render the whole scene a second time each frame; plain
+      // see-through glass looks the same at driving distance
+      if (mt.transmission > 0) {
+        mt.transparent = true;
+        mt.opacity = Math.min(mt.opacity, 0.35);
+        mt.depthWrite = false;
+        mt.transmission = 0;
+      }
+      const t = tints.find(([re]) => re.test(mt.name ?? ''));
+      if (t) mt.color.setHex(t[1]);
+      else if (/(tire|tyre|rubber)/i.test(mt.name ?? '') && !/rim/i.test(mt.name) && !mt.map && luminance(mt.color) > 0.05) mt.color.setHex(0x161616);
+    }
+  });
+
   // materials: find the paint (by name, else the biggest coloured surface) and brake lights
   const area = new Map();
   body.traverse((o) => {
@@ -145,11 +248,11 @@ function prepare(scene, car, m) {
     o.castShadow = true;
     o.receiveShadow = false;
     const mats = Array.isArray(o.material) ? o.material : [o.material];
-    for (const mt of mats) area.set(mt, (area.get(mt) ?? 0) + triArea(o.geometry) * s * s / mats.length);
+    for (const mt of mats) area.set(mt, (area.get(mt) ?? 0) + triArea(o.geometry, o.matrixWorld) / mats.length);
   });
   for (const w of wheels) w.holder.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-  const paintRe = m.paint ? new RegExp(m.paint, 'i') : /(car_?paint|paint|body|exterior)/i;
-  const glassRe = /(glass|window|windscreen|lens|light|lamp|chrome|tire|tyre|rubber|interior|plastic|black|grille|mirror)/i;
+  const paintRe = m.paint ? new RegExp(m.paint, 'i') : /(car_?paint|paint|body|exterior|primary|carcolou?r|^m:?colou?r)/i;
+  const glassRe = /(glass|window|windscreen|lens|light|lamp|chrome|tire|tyre|rubber|interior|plastic|black|grille|mirror|steering|seat|dash|plate|shadow|trim|carbon|(?<![a-z])rims?(?![a-z])|wheel|brake|disc|caliper|logo|badge|emblem|decal|engine)/i;
   let paints = [...area.keys()].filter((mt) => paintRe.test(mt.name) && !glassRe.test(mt.name));
   if (!paints.length) {
     const cands = [...area.entries()].filter(([mt]) => !glassRe.test(mt.name) && !mt.transparent && mt.color && luminance(mt.color) > 0.06).sort((a, b) => b[1] - a[1]);
@@ -163,7 +266,8 @@ function prepare(scene, car, m) {
   // merge to one mesh per material: models often have hundreds of parts
   merge(body);
   for (const w of wheels) merge(w.wheel.userData.spin);
-  root.userData = { wheels, bodyGroup: body, paints, tails, length: L, width: d.W, height: d.H, model: true };
+  const debug = { mats: [...area.entries()].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([mt, a]) => `${mt.name}:${a.toFixed(2)}:${mt.color?.getHexString()}${mt.map ? ':map' : ''}`), paints: paints.map((p) => p.name), tails: tails.map((t) => t.name), wheelParts: groups.map((g) => g.length), found, wheelMats: [...new Set(groups.flat().flatMap((o) => (Array.isArray(o.material) ? o.material : [o.material]).map((mt) => `${mt.name}:${mt.color?.getHexString()}:${mt.map ? 'map' : '-'}`)))].slice(0, 8), dropped: drop.length };
+  root.userData = { debug, wheels, bodyGroup: body, paints, tails, length: L, width: d.W, height: d.H, model: true };
 
   // contact shadow
   const blob = new THREE.Mesh(new THREE.PlaneGeometry(d.W * 1.25, L * 1.08), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.5, depthWrite: false }));
@@ -252,8 +356,8 @@ function blobTex() {
 }
 
 // A copy of a loaded model with its own paint colour and brake-light material.
-export function instantiate(car, color) {
-  const t = templates.get(car.id);
+export function instantiate(car, color, lod = false) {
+  const t = templates.get(key(car.id, lod)) ?? templates.get(key(car.id, !lod));
   const g = t.clone(true);
   const map = new Map();
   for (const p of t.userData.paints) {

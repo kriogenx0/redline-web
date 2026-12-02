@@ -8,11 +8,19 @@ import { PARTS, partPrice } from './data/parts.js';
 import { EVENTS, eventById, DIFFICULTY, prizeFor } from './data/events.js';
 import { loadVenues } from './data/venues.js';
 import { hasModel, loadCarModel, modelReady, onModelReady } from './render/gltfCar.js';
+import { modelFor } from './data/carModels.js';
 import { buildSpec, peakPower, performancePoints } from './sim/spec.js';
 import { Vehicle } from './sim/vehicle.js';
 import { Track, Arena } from './sim/track.js';
 import { Session, Entrant } from './sim/race.js';
 import { formatTime, MPH, rng } from './sim/math.js';
+
+const esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+// CC BY needs the artist credited where the model is shown
+function modelCredit(car) {
+  const c = modelFor(car.id)?.credit;
+  return c ? `<p class="credit">3D model: <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a> by ${esc(c.author)}, ${esc(c.license)}</p>` : '';
+}
 
 const $ = (s, r = document) => r.querySelector(s);
 const money = (v) => '$' + Math.round(v).toLocaleString();
@@ -53,13 +61,17 @@ class App {
     }
     requestAnimationFrame((t) => this.tick(t));
     // swap in the detailed model when it arrives for the car on show
-    onModelReady((id) => {
+    onModelReady((id, lod) => {
+      if (lod && modelReady(id)) return;
       if (this.showroomOn && !this.game && this.showroomArgs?.[0].car.id === id) this.view.showroom(...this.showroomArgs);
     });
-    // fetch the garage cars' models first, then the rest in the background
+    // in the background: the light models of every car (rivals can be any car), then the
+    // detailed models of the garage cars
     const mine = new Set(this.store.data.garage.map((e) => e.carId));
-    const order = [...CARS.filter((c) => mine.has(c.id)), ...CARS.filter((c) => !mine.has(c.id))];
-    (async () => { for (const c of order) await loadCarModel(c); })();
+    (async () => {
+      for (const c of CARS) await loadCarModel(c, './', true);
+      for (const c of CARS.filter((c) => mine.has(c.id))) await loadCarModel(c);
+    })();
   }
 
   showroom(spec, color) {
@@ -139,13 +151,14 @@ class App {
     const first = !this.store.data.garage.length;
     this.panel.innerHTML = `
       <h1>Dealer</h1>
-      <p class="sub">${first ? 'Pick your first car. You have ' + money(this.store.data.money) + ' to spend.' : 'Ten of the most common cars on US roads.'}</p>
+      <p class="sub">${first ? 'Pick your first car. You have ' + money(this.store.data.money) + ' to spend.' : 'Seventeen cars people race and modify.'}</p>
       <div class="grid">${CARS.map((c) => `<div class="card ${c.id === sel ? 'on' : ''}" data-id="${c.id}"><b>${c.make} ${c.model}</b><small>${c.year} · ${c.hp} hp · ${money(c.price)}</small></div>`).join('')}</div>
       <h2>${carName(car)}</h2>
       ${this.statsHtml(spec)}
       <p class="sub">${car.cyl}-cylinder ${car.aspiration === 'turbo' ? 'turbo' : 'naturally aspirated'}, ${car.gears.length}-speed ${car.transmission}, ${car.drive}.</p>
       <div class="swatches">${COLORS.map((c) => `<span class="swatch ${c === this.dealerColor ? 'on' : ''}" style="background:${c}" data-c="${c}"></span>`).join('')}</div>
-      <div class="actions"><button class="primary" id="buy" ${this.store.canAfford(car.price) ? '' : 'disabled'}>Buy for ${money(car.price)}</button></div>`;
+      <div class="actions"><button class="primary" id="buy" ${this.store.canAfford(car.price) ? '' : 'disabled'}>Buy for ${money(car.price)}</button></div>
+      ${modelCredit(car)}`;
     this.panel.querySelectorAll('.card').forEach((el) =>
       el.addEventListener('click', () => {
         this.dealerSel = el.dataset.id;
@@ -427,12 +440,16 @@ class App {
 
   startRace(ev, venue) {
     // wait for the detailed car models (rivals can be any car)
-    const waiting = CARS.filter((c) => hasModel(c.id) && !modelReady(c.id));
-    if (waiting.length && !this.loadingCars) {
+    const mineId = this.store.car?.carId;
+    const waiting = CARS.filter((c) => hasModel(c.id) && !modelReady(c.id, true) && !modelReady(c.id));
+    const mineCar = CARS.find((c) => c.id === mineId);
+    const loads = waiting.map((c) => loadCarModel(c, './', true));
+    if (mineCar && hasModel(mineId) && !modelReady(mineId)) loads.push(loadCarModel(mineCar));
+    if (loads.length && !this.loadingCars) {
       this.loadingCars = true;
       this.toast('Loading cars…', '', 60000);
       const from = this.screen;
-      Promise.all(waiting.map((c) => loadCarModel(c))).then(() => {
+      Promise.all(loads).then(() => {
         this.loadingCars = false;
         this.toast('', '', 1);
         if (this.screen === from) this.startRace(ev, venue);

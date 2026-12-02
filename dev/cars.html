@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CARS } from '../src/data/cars.js';
 import { buildCar } from '../src/render/carModel.js';
+import { MODELS } from '../src/data/carModels.js';
+import { loadCarModel, instantiate } from '../src/render/gltfCar.js';
 const q = new URLSearchParams(location.search);
 const car = CARS.find((c) => c.id === q.get('car')) ?? CARS[0];
 const view = q.get('view') ?? 'q';
@@ -23,7 +25,11 @@ sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -4,
 scene.add(sun, new THREE.HemisphereLight(0xffffff, 0x888888, 0.5));
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: 0xb8bcc0, roughness: 0.9 }));
 floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-const g = buildCar(car, '#' + (q.get('color') ?? car.color?.replace('#', '') ?? 'c22'), 'high');
+const colr = '#' + (q.get('color') ?? car.color?.replace('#', '') ?? 'c22');
+if (q.get('file')) MODELS[car.id] = { ...MODELS[car.id], file: q.get('file'), ...(q.has('yaw') ? { yaw: +q.get('yaw') } : {}) };
+const useModel = q.get('proc') ? false : await loadCarModel(car, '/');
+const g = useModel ? instantiate(car, colr) : buildCar(car, colr, 'high');
+if (useModel) { const v = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, steer: +(q.get('steer') ?? 0), brake: 0, wheels: [0, 1, 2, 3].map(() => ({ angle: 0 })) }; (await import('../src/render/carMesh.js')).updateCar(g, v); }
 g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
 // center on the body
 const box = new THREE.Box3().setFromObject(g.userData.bodyGroup);
@@ -49,5 +55,5 @@ if (view === 'side' || view === 'front' || view === 'rear' || view === 'top') {
   cam.lookAt(0, Hh * 0.42, 0);
 }
 r.render(scene, cam);
-document.title = 'ready';
+document.title = 'ready'; console.log('DEBUG', JSON.stringify(g.userData.debug));
 </script></body></html>

@@ -3,8 +3,10 @@
 import { buildCar, updateCar as pose } from './carModel.js';
 import { instantiate, modelReady } from './gltfCar.js';
 
-export function createCar(spec, color = '#c22', quality = 'high') {
-  if (modelReady(spec.car.id)) return instantiate(spec.car, color);
+// lod: use the light model (rivals on track); falls back to whichever model is loaded
+export function createCar(spec, color = '#c22', quality = 'high', lod = quality === 'low') {
+  const id = spec.car.id;
+  if (modelReady(id, lod) || modelReady(id, !lod)) return instantiate(spec.car, color, lod);
   return buildCar(spec.car, color, quality);
 }
 
