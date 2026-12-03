@@ -425,13 +425,54 @@ const GENERATED = [
   })),
 ];
 
+// The 20 racing tracks the game offers: the circuits and ovals most often raced in
+// major series and racing games. Other circuits stay in the data but aren't listed.
+export const FEATURED_TRACKS = [
+  'f1-de-1927', // Nürburgring
+  'f1-be-1925', // Spa-Francorchamps
+  'f1-jp-1962', // Suzuka
+  'f1-gb-1948', // Silverstone
+  'f1-it-1922', // Monza
+  'f1-mc-1929', // Monaco
+  'f1-br-1940', // Interlagos
+  'f1-us-2012', // Circuit of the Americas
+  'f1-es-1991', // Barcelona-Catalunya
+  'f1-it-1953', // Imola
+  'f1-at-1969', // Red Bull Ring
+  'f1-de-1932', // Hockenheimring
+  'f1-us-1956', // Watkins Glen
+  'f1-ca-1978', // Circuit Gilles-Villeneuve
+  'f1-nl-1948', // Zandvoort
+  'oval-daytona-international-speedway',
+  'oval-talladega-superspeedway',
+  'oval-indianapolis-motor-speedway-oval',
+  'oval-bristol-motor-speedway',
+  'oval-eldora-speedway', // dirt
+];
+
+// One venue for each of the other event types (drag strips are all the same quarter mile).
+export const SPECIAL_VENUES = [
+  'drag-auto-club-raceway-at-pomona',
+  'stage-pine-ridge',
+  'rx-21',
+  'offroad-31',
+  'fig8-360',
+  'autox-41',
+  'hill-51',
+  'drift-pad',
+  'arena-38',
+];
+
+const LISTED = new Set([...FEATURED_TRACKS, ...SPECIAL_VENUES]);
+
 export class Venues {
-  constructor(real = []) {
+  constructor(real = [], { everything = false } = {}) {
     this.real = real.map((t) => ({
       ...t,
       def: () => ({ kind: 'circuit', points: t.points, width: t.width, surface: 'asphalt', runoff: 'grass', runoffWidth: 14 }),
     }));
-    this.all = [...this.real, ...OVALS, ...DRAG_STRIPS, ...GENERATED];
+    const all = [...this.real, ...OVALS, ...DRAG_STRIPS, ...GENERATED];
+    this.all = everything ? all : all.filter((v) => LISTED.has(v.id));
   }
 
   byId(id) {

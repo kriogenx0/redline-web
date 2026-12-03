@@ -346,9 +346,10 @@ class App {
       this.store.save();
     });
     $('#go').addEventListener('click', () => {
-      r.venue[ev.id] = r.venue[ev.id] ?? venueId;
+      // a venue saved before the track list was trimmed may no longer be listed
+      if (!venues.find((v) => v.id === r.venue[ev.id])) r.venue[ev.id] = venueId;
       this.sound.unlock();
-      this.startRace(ev, this.venues.byId(r.venue[ev.id] ?? venueId));
+      this.startRace(ev, this.venues.byId(r.venue[ev.id]));
     });
   }
 

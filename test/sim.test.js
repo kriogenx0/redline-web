@@ -6,7 +6,7 @@ import { PARTS } from '../src/data/parts.js';
 import { buildSpec, peakPower, performancePoints } from '../src/sim/spec.js';
 import { Vehicle } from '../src/sim/vehicle.js';
 import { Track, Arena } from '../src/sim/track.js';
-import { Venues } from '../src/data/venues.js';
+import { Venues, FEATURED_TRACKS, SPECIAL_VENUES } from '../src/data/venues.js';
 import { EVENTS } from '../src/data/events.js';
 import { Session, Entrant } from '../src/sim/race.js';
 
@@ -88,6 +88,11 @@ test('gravel has less grip than tarmac', () => {
 test('venues: real circuits, US ovals, drag strips and generated venues for every event', () => {
   assert.ok(real.length >= 40);
   for (const ev of EVENTS) assert.ok(venues.ofTypes(ev.venues).length > 0, ev.id);
+  const racing = venues.ofTypes(['road', 'street', 'oval', 'dirt-oval']);
+  assert.equal(racing.length, FEATURED_TRACKS.length);
+  assert.equal(racing.length, 20);
+  for (const id of [...FEATURED_TRACKS, ...SPECIAL_VENUES]) assert.ok(venues.byId(id), id);
+  assert.ok(new Venues(real, { everything: true }).all.length > venues.all.length);
   const daytona = venues.all.find((v) => /Daytona/.test(v.name));
   const t = new Track(daytona.def());
   assert.ok(Math.abs(t.length - 4023) < 120, `${t.length}`);
@@ -120,7 +125,7 @@ test('computer drivers finish a lap of a real circuit', () => {
 });
 
 test('computer drivers finish a banked oval lap quickly', () => {
-  const { ents } = runRace('Martinsville', 'race');
+  const { ents } = runRace('Bristol Motor', 'race');
   for (const e of ents) {
     assert.ok(e.finished);
     assert.ok(e.finishTime < 60, `${e.name} ${e.finishTime}`);
