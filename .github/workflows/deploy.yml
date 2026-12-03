@@ -86,6 +86,6 @@ jobs:
           # Pin the app to this commit's image so a deploy is exact and easy to roll back.
           api -X PATCH "$COOLIFY_URL/api/v1/applications/$COOLIFY_APP_UUID" \
             -d "{\"docker_registry_image_tag\":\"$TAG\"}" >/dev/null
-          api "$COOLIFY_URL/api/v1/deploy?uuid=$COOLIFY_APP_UUID&force=false"
+          api -X POST "$COOLIFY_URL/api/v1/deploy?uuid=$COOLIFY_APP_UUID&force=false"
           echo
           echo "Deploying $IMAGE:$TAG"
