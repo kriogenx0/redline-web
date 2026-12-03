@@ -261,10 +261,10 @@ function prepare(scene, car, m) {
   const lightRe = m.lights ? new RegExp(m.lights, 'i') : /(tail|brake|rear_?light|stop_?light|taillight)/i;
   const tails = [...area.keys()].filter((mt) => lightRe.test(mt.name));
   for (const mt of [...area.keys()]) {
-    if (mt.isMeshStandardMaterial) mt.envMapIntensity = /glass|window|windscreen/i.test(mt.name) ? 2.2 : /chrome|metal|rim|wheel/i.test(mt.name) ? 1.8 : 1.3;
+    if (mt.isMeshStandardMaterial) mt.envMapIntensity = /glass|window|windscreen/i.test(mt.name) ? 1.6 : /chrome|metal|rim|wheel/i.test(mt.name) ? 1.4 : 1.0;
   }
   // merge to one mesh per material: models often have hundreds of parts
-  merge(body);
+  merge(body, new Set(paints));
   for (const w of wheels) merge(w.wheel.userData.spin);
   const debug = { mats: [...area.entries()].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([mt, a]) => `${mt.name}:${a.toFixed(2)}:${mt.color?.getHexString()}${mt.map ? ':map' : ''}`), paints: paints.map((p) => p.name), tails: tails.map((t) => t.name), wheelParts: groups.map((g) => g.length), found, wheelMats: [...new Set(groups.flat().flatMap((o) => (Array.isArray(o.material) ? o.material : [o.material]).map((mt) => `${mt.name}:${mt.color?.getHexString()}:${mt.map ? 'map' : '-'}`)))].slice(0, 8), dropped: drop.length };
   root.userData = { debug, wheels, bodyGroup: body, paints, tails, length: L, width: d.W, height: d.H, model: true };
@@ -279,7 +279,7 @@ function prepare(scene, car, m) {
   return root;
 }
 
-function merge(root) {
+function merge(root, smooth = new Set()) {
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const meshes = [];
@@ -334,10 +334,67 @@ function merge(root) {
     }
     const merged = mergeGeometries(geos, false);
     if (!merged) continue;
+    // body panels are often separate shells or have split normals along each seam: average
+    // normals across shared edges so the paint reads as one smooth surface (sharp creases kept)
+    if (smooth.has(mat)) smoothNormals(merged, 50);
     const mesh = new THREE.Mesh(merged, mat);
     mesh.castShadow = true;
     root.add(mesh);
   }
+}
+
+// Area-weighted vertex normals over every triangle that touches the same point (welded within
+// ~1/4000 of the part's size), skipping faces bent more than creaseDeg so real creases stay sharp.
+export function smoothNormals(geo, creaseDeg = 50) {
+  const pos = geo.attributes.position.array;
+  const n = pos.length / 3;
+  geo.computeBoundingBox();
+  const size = geo.boundingBox.getSize(new THREE.Vector3()).length() || 1;
+  const q = 4000 / size;
+  const ids = new Int32Array(n);
+  const table = new Map();
+  for (let i = 0; i < n; i++) {
+    const k = `${Math.round(pos[i * 3] * q)},${Math.round(pos[i * 3 + 1] * q)},${Math.round(pos[i * 3 + 2] * q)}`;
+    let id = table.get(k);
+    if (id === undefined) table.set(k, (id = table.size));
+    ids[i] = id;
+  }
+  // face normals (length = 2x area, so bigger faces count more)
+  const faces = n / 3;
+  const fn = new Float32Array(faces * 3);
+  const unit = new Float32Array(faces * 3);
+  for (let f = 0; f < faces; f++) {
+    const a = f * 9;
+    const ux = pos[a + 3] - pos[a], uy = pos[a + 4] - pos[a + 1], uz = pos[a + 5] - pos[a + 2];
+    const vx = pos[a + 6] - pos[a], vy = pos[a + 7] - pos[a + 1], vz = pos[a + 8] - pos[a + 2];
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    const l = Math.hypot(x, y, z) || 1;
+    fn.set([x, y, z], f * 3);
+    unit.set([x / l, y / l, z / l], f * 3);
+  }
+  // faces around each welded point
+  const count = new Int32Array(table.size + 1);
+  for (let i = 0; i < n; i++) count[ids[i] + 1]++;
+  for (let i = 1; i <= table.size; i++) count[i] += count[i - 1];
+  const fill = count.slice();
+  const around = new Int32Array(n);
+  for (let i = 0; i < n; i++) around[fill[ids[i]]++] = (i / 3) | 0;
+  const cos = Math.cos(THREE.MathUtils.degToRad(creaseDeg));
+  const out = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const f = (i / 3) | 0;
+    let x = 0, y = 0, z = 0;
+    for (let j = count[ids[i]]; j < count[ids[i] + 1]; j++) {
+      const g = around[j];
+      if (unit[f * 3] * unit[g * 3] + unit[f * 3 + 1] * unit[g * 3 + 1] + unit[f * 3 + 2] * unit[g * 3 + 2] < cos) continue;
+      x += fn[g * 3]; y += fn[g * 3 + 1]; z += fn[g * 3 + 2];
+    }
+    const l = Math.hypot(x, y, z);
+    if (l > 0) out.set([x / l, y / l, z / l], i * 3);
+    else out.set([unit[f * 3], unit[f * 3 + 1], unit[f * 3 + 2]], i * 3);
+  }
+  geo.setAttribute('normal', new THREE.BufferAttribute(out, 3));
+  return geo;
 }
 
 let tex;
@@ -361,8 +418,9 @@ export function instantiate(car, color, lod = false) {
   const g = t.clone(true);
   const map = new Map();
   for (const p of t.userData.paints) {
-    // real car paint: metallic base under a glossy clearcoat
-    const c = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(color), metalness: 0.5, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.8, normalMap: p.normalMap ?? null, side: p.side });
+    // real car paint: a mostly diffuse base with a little metallic flake under a satin-smooth
+    // clearcoat; a mirror-like coat shows every dent in the mesh and the studio lights as blotches
+    const c = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(color), metalness: 0.25, roughness: 0.4, clearcoat: 0.8, clearcoatRoughness: 0.1, envMapIntensity: 1.0, normalMap: p.normalMap ?? null, side: p.side });
     map.set(p, c);
   }
   const tails = [];

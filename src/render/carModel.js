@@ -295,7 +295,7 @@ function buildTemplate(car, color, quality) {
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
-  const paint = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(color), metalness: d.metallic ?? 0.5, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.8 });
+  const paint = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(color), metalness: Math.min(d.metallic ?? 0.25, 0.3), roughness: 0.4, clearcoat: 0.8, clearcoatRoughness: 0.1, envMapIntensity: 1.0 });
 
   // ---- lower body ----
   const N = quality === 'low' ? 70 : 140;
