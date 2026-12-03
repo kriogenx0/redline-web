@@ -7,7 +7,7 @@ const COLORS = {
   concrete: '#8d8d88',
   dirt: '#7a5a3c',
   gravel: '#8f8576',
-  grass: '#4d7a35',
+  grass: '#4f7536',
   sand: '#c9ad7a',
   snow: '#e9eef3',
   mud: '#4f3b28',
@@ -15,15 +15,31 @@ const COLORS = {
   kerb: '#c33',
 };
 
-function noiseTexture(base, { size = 256, grain = 26, streaks = false, repeat = 1 } = {}) {
+function noiseTexture(base, { size = 256, grain = 26, streaks = false, repeat = 1, patches = 0 } = {}) {
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const g = c.getContext('2d');
   g.fillStyle = base;
   g.fillRect(0, 0, size, size);
+  const r = rng(hashString(base) + size);
+  // soft lighter and darker patches so open ground isn't one flat color under strong sun
+  for (let k = 0; k < patches; k++) {
+    const x = r() * size;
+    const y = r() * size;
+    const rad = size * (0.05 + r() * 0.18);
+    const light = r() < 0.5;
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        const grd = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, rad);
+        grd.addColorStop(0, light ? 'rgba(255,240,170,0.10)' : 'rgba(20,30,0,0.13)');
+        grd.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = grd;
+        g.fillRect(x + ox - rad, y + oy - rad, rad * 2, rad * 2);
+      }
+    }
+  }
   const img = g.getImageData(0, 0, size, size);
   const d = img.data;
-  const r = rng(hashString(base) + size);
   for (let i = 0; i < d.length; i += 4) {
     const n = (r() - 0.5) * grain;
     d[i] = Math.max(0, Math.min(255, d[i] + n));
@@ -51,7 +67,7 @@ const texCache = new Map();
 function surfaceMaterial(kind) {
   if (texCache.has(kind)) return texCache.get(kind);
   const base = COLORS[kind] ?? COLORS.asphalt;
-  const map = noiseTexture(base, { grain: kind === 'asphalt' ? 22 : 40, streaks: kind === 'asphalt' || kind === 'dirt' });
+  const map = noiseTexture(base, { grain: kind === 'asphalt' ? 22 : 40, streaks: kind === 'asphalt' || kind === 'dirt', patches: ['grass', 'sand', 'dirt', 'mud', 'snow', 'gravel'].includes(kind) ? 26 : 0 });
   const mat = new THREE.MeshStandardMaterial({ map, roughness: kind === 'snow' ? 0.7 : 0.95, metalness: 0 });
   texCache.set(kind, mat);
   return mat;
