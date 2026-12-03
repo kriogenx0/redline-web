@@ -11,12 +11,19 @@ export const QUALITY = {
   high: { name: 'High', pixels: 1.6, shadow: 4096, shadows: true, aa: true },
 };
 
+// Outdoor light per theme. sun/sky/env are light intensities, clouds is sky cover (0-1).
 const SUN = {
-  green: { elev: 38, azim: 140, exposure: 0.55, turbidity: 6, rayleigh: 1.6 },
-  desert: { elev: 52, azim: 200, exposure: 0.5, turbidity: 10, rayleigh: 1.0 },
-  snow: { elev: 22, azim: 160, exposure: 0.45, turbidity: 3, rayleigh: 1.8 },
-  city: { elev: 14, azim: 250, exposure: 0.6, turbidity: 8, rayleigh: 2.4 },
+  green: { elev: 33, azim: 140, exposure: 0.31, turbidity: 3.2, rayleigh: 2.0, sun: 12, sky: 0.24, env: 0.27, clouds: 0.35, haze: 0.00032 },
+  desert: { elev: 48, azim: 200, exposure: 0.27, turbidity: 6, rayleigh: 1.2, sun: 13, sky: 0.17, env: 0.25, clouds: 0.12, haze: 0.00042 },
+  snow: { elev: 21, azim: 160, exposure: 0.25, turbidity: 2.4, rayleigh: 2.2, sun: 10, sky: 0.2, env: 0.28, clouds: 0.3, haze: 0.0003 },
+  city: { elev: 24, azim: 250, exposure: 0.34, turbidity: 4, rayleigh: 2.4, sun: 10.5, sky: 0.3, env: 0.34, clouds: 0.28, haze: 0.0004 },
 };
+
+// Sunlight color for a given elevation: warmer as the sun gets low.
+function sunColor(elev) {
+  const t = THREE.MathUtils.clamp((elev - 8) / 40, 0, 1);
+  return new THREE.Color().setRGB(1, 0.78 + 0.18 * t, 0.58 + 0.34 * t);
+}
 
 export class View {
   constructor(canvas, quality = 'high') {
@@ -71,37 +78,82 @@ export class View {
 
   setTheme(theme) {
     const s = SUN[theme] ?? SUN.green;
-    const u = this.sky.material.uniforms;
-    u.turbidity.value = s.turbidity;
-    u.rayleigh.value = s.rayleigh;
-    u.mieCoefficient.value = 0.005;
-    u.mieDirectionalG.value = 0.8;
     const phi = THREE.MathUtils.degToRad(90 - s.elev);
     const theta = THREE.MathUtils.degToRad(s.azim);
     this.sunDir = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);
-    u.sunPosition.value.copy(this.sunDir);
+    const setSky = (sky) => {
+      const u = sky.material.uniforms;
+      u.turbidity.value = s.turbidity;
+      u.rayleigh.value = s.rayleigh;
+      u.mieCoefficient.value = 0.004;
+      u.mieDirectionalG.value = 0.82;
+      u.cloudCoverage.value = s.clouds;
+      u.cloudDensity.value = 0.45;
+      u.sunPosition.value.copy(this.sunDir);
+    };
+    setSky(this.sky);
     this.renderer.toneMappingExposure = s.exposure;
-    this.sun.color.set(s.elev < 20 ? 0xffd2a0 : 0xfff1dd);
-    this.sun.intensity = s.elev < 20 ? 2.2 : 3.0;
-    // reflections from the sky
+    // direct sun carries most of the light so shapes and shadows read clearly
+    this.sun.color.copy(sunColor(s.elev));
+    this.sun.intensity = s.sun;
+    // reflections and ambient light from the same sky
     const envScene = new THREE.Scene();
     const sky2 = new Sky();
     sky2.scale.setScalar(1000);
-    Object.assign(sky2.material.uniforms.sunPosition.value, this.sunDir);
-    sky2.material.uniforms.turbidity.value = s.turbidity;
-    sky2.material.uniforms.rayleigh.value = s.rayleigh;
+    setSky(sky2);
     envScene.add(sky2);
+    const groundCol = theme === 'snow' ? 0xcfd6de : theme === 'desert' ? 0x6e5a3e : theme === 'city' ? 0x3a3c40 : 0x34402c;
     // ground in the reflections: cars show a horizon line instead of mirroring sky underneath
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(900, 32), new THREE.MeshBasicMaterial({ color: theme === 'snow' ? 0xcfd6de : theme === 'desert' ? 0x6e5a3e : theme === 'city' ? 0x3a3c40 : 0x34402c }));
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(900, 32), new THREE.MeshBasicMaterial({ color: groundCol }));
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -2;
     envScene.add(ground);
+    // haze takes the color of the sky at the horizon so distant ground melts into it
+    const horizon = this.horizonColor(sky2);
     if (this.envRT) this.envRT.dispose();
     this.envRT = this.pmrem.fromScene(envScene, 0, 0.1, 2000);
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.45;
-    this.hemi.groundColor.set(theme === 'snow' ? 0xd0d8e0 : theme === 'desert' ? 0x8a7350 : 0x4a5a3a);
-    this.scene.fog = new THREE.Fog(theme === 'desert' ? 0xd8c9a8 : theme === 'snow' ? 0xdfe6ee : 0xb8cde0, 600, 3200);
+    this.scene.environmentIntensity = s.env;
+    // sky fill: horizon-tinted from above, bounced ground color from below
+    this.hemi.color.copy(horizon).lerp(new THREE.Color(0x9cc0ff), 0.5).multiplyScalar(1 / Math.max(horizon.r, horizon.g, horizon.b, 1e-3));
+    this.hemi.groundColor.set(theme === 'snow' ? 0xd0d8e0 : theme === 'desert' ? 0x8a7350 : theme === 'city' ? 0x55565a : 0x4f5a3a);
+    this.hemi.intensity = s.sky;
+    this.scene.fog = new THREE.FogExp2(horizon, s.haze);
+  }
+
+  // Average sky color a few degrees above the horizon, in linear light, for the haze.
+  horizonColor(sky) {
+    const rt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType });
+    const cam = new THREE.PerspectiveCamera(40, 1, 1, 5000);
+    const scene = new THREE.Scene();
+    const prevParent = sky.parent;
+    scene.add(sky);
+    const px = new Uint16Array(16 * 16 * 4);
+    const sum = [0, 0, 0];
+    let n = 0;
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2;
+      cam.position.set(0, 0, 0);
+      cam.lookAt(Math.cos(a), 0.06, Math.sin(a));
+      this.renderer.setRenderTarget(rt);
+      this.renderer.render(scene, cam);
+      try {
+        this.renderer.readRenderTargetPixels(rt, 0, 0, 16, 16, px);
+      } catch {
+        px.fill(0);
+      }
+      for (let i = 0; i < px.length; i += 4) {
+        for (let c = 0; c < 3; c++) sum[c] += THREE.DataUtils.fromHalfFloat(px[i + c]);
+        n++;
+      }
+    }
+    this.renderer.setRenderTarget(null);
+    rt.dispose();
+    if (prevParent) prevParent.add(sky);
+    const col = new THREE.Color().setRGB(sum[0] / n, sum[1] / n, sum[2] / n, THREE.LinearSRGBColorSpace);
+    // some GPUs can't read back half floats: fall back to a typical clear-sky horizon
+    if (!(col.r + col.g + col.b > 0.3) || !Number.isFinite(col.r + col.g + col.b)) return new THREE.Color(0xb8cde0).multiplyScalar(4.5);
+    return col;
   }
 
   // Load a track and the entrants' cars.
@@ -280,6 +332,7 @@ export class View {
     sc.updateProjectionMatrix();
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.04;
+    this.sun.shadow.radius = this.quality === 'low' ? 1 : 2.5;
   }
 
   updateGhost(sample) {
@@ -309,6 +362,9 @@ export class View {
     this.scene.environment = this.roomEnv;
     this.scene.environmentIntensity = 0.9;
     this.renderer.toneMappingExposure = 0.9;
+    this.hemi.color.set(0xbfd9ff);
+    this.hemi.groundColor.set(0x4a5a3a);
+    this.hemi.intensity = 0.6;
     const car = createCar(spec, color, this.quality);
     this.scene.add(car);
     this.cars = [{ group: car, entrant: null }];
