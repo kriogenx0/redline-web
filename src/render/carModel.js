@@ -501,7 +501,7 @@ function buildTemplate(car, color, quality) {
     group.add(holder);
     holder.name = 'wheel' + i;
     w.name = 'tire';
-    wheels.push({ holder, wheel: w, left: side > 0, front: i < 2 });
+    wheels.push({ holder, wheel: w, left: side > 0, front: i < 2, dims: { R, tw: d.tireW, rimR: (d.rimIn * 0.0254) / 2 } });
   });
 
   // center the model on the physics reference: midpoint between axles adjusted to the cg
@@ -847,7 +847,7 @@ export function buildCar(car, color = '#c22', quality = 'high') {
     const holder = g.getObjectByName('wheel' + i);
     const wheel = holder.getObjectByName('tire');
     wheel.userData = { spin: wheel.getObjectByName('spin') };
-    return { holder, wheel, left: w.left, front: w.front, sign: w.left ? 1 : -1 };
+    return { holder, wheel, left: w.left, front: w.front, sign: w.left ? 1 : -1, dims: w.dims };
   });
   g.userData = { ...t.userData, wheels, bodyGroup: body, tailMat: tail, paint };
   return g;

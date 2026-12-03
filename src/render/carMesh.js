@@ -2,12 +2,14 @@
 // procedural model built from the per-car designs (carModel.js).
 import { buildCar, updateCar as pose } from './carModel.js';
 import { instantiate, modelReady } from './gltfCar.js';
+import { fitWheels } from './wheels.js';
 
 // lod: use the light model (rivals on track); falls back to whichever model is loaded
-export function createCar(spec, color = '#c22', quality = 'high', lod = quality === 'low') {
+// wheels: { style, finish } from src/data/wheels.js (stock if left out)
+export function createCar(spec, color = '#c22', quality = 'high', lod = quality === 'low', wheels = null) {
   const id = spec.car.id;
-  if (modelReady(id, lod) || modelReady(id, !lod)) return instantiate(spec.car, color, lod);
-  return buildCar(spec.car, color, quality);
+  const g = modelReady(id, lod) || modelReady(id, !lod) ? instantiate(spec.car, color, lod) : buildCar(spec.car, color, quality);
+  return fitWheels(g, wheels, lod ? 'low' : quality);
 }
 
 export function updateCar(group, v) {

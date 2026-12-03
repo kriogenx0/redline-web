@@ -9,6 +9,7 @@ import { EVENTS, eventById, DIFFICULTY, prizeFor } from './data/events.js';
 import { loadVenues } from './data/venues.js';
 import { hasModel, loadCarModel, modelReady, onModelReady } from './render/gltfCar.js';
 import { modelFor } from './data/carModels.js';
+import { WHEELS, WHEEL_FINISHES, randomWheels } from './data/wheels.js';
 import { buildSpec, peakPower, performancePoints } from './sim/spec.js';
 import { Vehicle } from './sim/vehicle.js';
 import { Track, Arena } from './sim/track.js';
@@ -74,10 +75,10 @@ class App {
     })();
   }
 
-  showroom(spec, color) {
-    this.showroomArgs = [spec, color];
+  showroom(spec, color, wheels) {
+    this.showroomArgs = [spec, color, wheels];
     loadCarModel(spec.car);
-    this.view.showroom(spec, color);
+    this.view.showroom(spec, color, wheels);
   }
 
   updateMoney() {
@@ -97,7 +98,7 @@ class App {
   showCar(entry, carOverride) {
     const car = carOverride ?? carById(entry.carId);
     const spec = buildSpec(car, entry?.parts ?? {}, entry?.tune);
-    this.showroom(spec, entry?.color ?? car.color);
+    this.showroom(spec, entry?.color ?? car.color, entry?.wheels);
     this.showroomOn = true;
   }
 
@@ -210,6 +211,13 @@ class App {
       ${spec.downforce ? `<label class="field">Downforce <input type="range" min="0.3" max="1.5" step="0.05" value="${entry.tune.downforce}" data-tune="downforce"><span>${entry.tune.downforce.toFixed(2)}x</span></label>` : ''}
       <h2>Paint</h2>
       <div class="swatches">${COLORS.map((c) => `<span class="swatch ${c === entry.color ? 'on' : ''}" style="background:${c}" data-c="${c}"></span>`).join('')}</div>
+      <h2>Wheels</h2>
+      <div class="levels">${WHEELS.map((w) => {
+        const on = (entry.wheels?.style ?? 'stock') === w.id;
+        const owned = !w.price || (entry.ownedWheels ?? []).includes(w.id);
+        return `<button data-wheel="${w.id}" class="${on ? 'on' : ''}">${w.name}<small>${on ? 'Fitted' : owned ? 'Owned' : money(w.price)}</small></button>`;
+      }).join('')}</div>
+      ${(entry.wheels?.style ?? 'stock') === 'stock' ? '' : `<div class="swatches">${WHEEL_FINISHES.map((f) => `<span class="swatch rim ${f.id === entry.wheels.finish ? 'on' : ''}" style="background:${f.color}" title="${f.name}" data-finish="${f.id}"></span>`).join('')}</div>`}
       <div class="actions"><button class="primary" data-go2="race">Race</button><button id="sell" ${g.length < 2 ? 'disabled' : ''}>Sell for ${money(resale)}</button></div>`;
     this.bindGo();
     this.panel.querySelectorAll('.card').forEach((el) =>
@@ -250,7 +258,29 @@ class App {
         this.show_garage();
       }),
     );
-    this.panel.querySelectorAll('.swatch').forEach((el) =>
+    this.panel.querySelectorAll('[data-wheel]').forEach((el) =>
+      el.addEventListener('click', () => {
+        const w = WHEELS.find((x) => x.id === el.dataset.wheel);
+        const owned = (entry.ownedWheels ??= []);
+        if (w.price && !owned.includes(w.id)) {
+          if (!this.store.canAfford(w.price)) return this.toast('Not enough money', money(w.price));
+          this.store.spend(w.price);
+          owned.push(w.id);
+        }
+        entry.wheels = { style: w.id, finish: entry.wheels?.finish ?? 'silver' };
+        this.store.save();
+        this.updateMoney();
+        this.show_garage();
+      }),
+    );
+    this.panel.querySelectorAll('[data-finish]').forEach((el) =>
+      el.addEventListener('click', () => {
+        entry.wheels = { ...entry.wheels, finish: el.dataset.finish };
+        this.store.save();
+        this.show_garage();
+      }),
+    );
+    this.panel.querySelectorAll('.swatch[data-c]').forEach((el) =>
       el.addEventListener('click', () => {
         entry.color = el.dataset.c;
         this.store.save();
@@ -434,7 +464,7 @@ class App {
         parts.tires = ev.id === 'offroad' ? 6 : 5;
         spec = buildSpec(car, parts);
       }
-      out.push({ car, parts, spec, color: COLORS[Math.floor(r() * COLORS.length)], name: NAMES[(i + Math.floor(r() * 50)) % NAMES.length] });
+      out.push({ car, parts, spec, color: COLORS[Math.floor(r() * COLORS.length)], wheels: randomWheels(r), name: NAMES[(i + Math.floor(r() * 50)) % NAMES.length] });
     }
     return out;
   }
@@ -464,14 +494,14 @@ class App {
     const def = venue.def();
     const track = def.kind === 'arena' ? new Arena({ ...def, id: venue.id, name: venue.name }) : new Track({ ...def, id: venue.id, name: venue.name });
     const spec = this.specFor(entry);
-    const player = new Entrant({ vehicle: new Vehicle(spec), name: 'You', isPlayer: true, color: entry.color });
+    const player = new Entrant({ vehicle: new Vehicle(spec), name: 'You', isPlayer: true, color: entry.color, wheels: entry.wheels });
     Object.assign(player.vehicle.assists, { abs: s.abs, tcs: s.tcs, stability: s.stability, autoShift: s.autoShift });
     let n = 0;
     if (ev.mode === 'race' || ev.mode === 'derby') n = r.opponents[ev.id] ?? ev.opponents;
     if (ev.mode === 'drag') n = 1;
     const diff = DIFFICULTY[r.difficulty] ?? DIFFICULTY.medium;
     const rivals = this.pickRivals(n, spec, ev, Date.now() & 0xffff).map(
-      (x) => new Entrant({ vehicle: new Vehicle(x.spec), name: x.name, color: x.color, skill: diff.pace + (Math.random() - 0.5) * 0.04 }),
+      (x) => new Entrant({ vehicle: new Vehicle(x.spec), name: x.name, color: x.color, wheels: x.wheels, skill: diff.pace + (Math.random() - 0.5) * 0.04 }),
     );
     // drag: player in the left lane; races: player starts at the back
     const entrants = ev.mode === 'drag' ? [player, ...rivals] : ev.mode === 'derby' ? [player, ...rivals] : [...rivals, player];

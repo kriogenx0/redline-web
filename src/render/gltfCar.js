@@ -110,6 +110,42 @@ function splitWheels(scene, d, cgShift, mb, sz) {
   }
 }
 
+// Move the triangles of mesh o that lie inside a wheel (a cylinder along x around c) into a
+// new mesh, which is returned; o keeps the rest. null if there are none (or nothing would remain).
+function carve(o, c, r, hw) {
+  if (Array.isArray(o.material)) return null;
+  const geo = o.geometry, pos = geo.attributes.position;
+  const n = geo.index ? geo.index.count : pos.count;
+  const at = (i) => (geo.index ? geo.index.getX(i) : i);
+  const v = new THREE.Vector3();
+  const inside = [], rest = [];
+  for (let i = 0; i < n; i += 3) {
+    let ok = true;
+    for (let k = 0; k < 3 && ok; k++) {
+      v.fromBufferAttribute(pos, at(i + k)).applyMatrix4(o.matrixWorld);
+      ok = Math.abs(v.x - c.x) < hw && Math.hypot(v.y - c.y, v.z - c.z) < r;
+    }
+    (ok ? inside : rest).push(at(i), at(i + 1), at(i + 2));
+  }
+  if (inside.length < 3 || rest.length < 3) return null;
+  const make = (ids) => {
+    const g = geo.clone();
+    g.setIndex(ids);
+    g.clearGroups();
+    return g;
+  };
+  const mesh = new THREE.Mesh(make(inside), o.material);
+  o.geometry = make(rest);
+  mesh.name = o.name + ':wheel';
+  mesh.castShadow = o.castShadow;
+  o.parent.add(mesh);
+  mesh.position.copy(o.position);
+  mesh.quaternion.copy(o.quaternion);
+  mesh.scale.copy(o.scale);
+  mesh.updateMatrixWorld(true);
+  return mesh;
+}
+
 function prepare(scene, car, m) {
   const d = designFor(car);
   // keep the file's own node names out of the way of ours
@@ -182,14 +218,16 @@ function prepare(scene, car, m) {
     mb.getCenter(c);
     mb.getSize(sz);
     if (sz.y > R * 2.6 || sz.z > R * 2.6 || sz.x > d.W * 0.4 || c.y > R * 1.6 || Math.abs(c.x) < d.W * 0.2) continue;
-    cands.push({ o, c: c.clone(), h: Math.max(sz.y, sz.z) });
+    cands.push({ o, c: c.clone(), h: Math.max(sz.y, sz.z), w: sz.x });
   }
   cands.sort((a, b) => b.h - a.h);
+  const tires = [];
   hubs.forEach(([side, z, front], i) => {
     const mine = cands.filter((k) => Math.sign(k.c.x) === side && (k.c.z > cgShift) === front && Math.abs(k.c.z - z) < d.WB * 0.35);
     // the tire is the biggest round thing in that corner; take what sits on its axle
     const tire = mine.find((k) => k.h > R * 1.4);
     if (!tire) return;
+    tires[i] = tire;
     for (const k of mine) if (Math.hypot(k.c.y - tire.c.y, k.c.z - tire.c.z) < R * 0.6) groups[i].push(k.o);
   });
   const wheels = [];
@@ -215,7 +253,33 @@ function prepare(scene, car, m) {
     root.updateMatrixWorld(true);
     if (found) for (const o of groups[i]) spin.attach(o);
     wheel.userData.spin = spin;
-    wheels.push({ holder, wheel, left: side > 0, front, sign: 1 });
+    // the tire's size, for swapping in aftermarket wheels (render/wheels.js)
+    let dims = null;
+    if (found) {
+      // trust the model's tire within reason: some files' biggest round part in the corner is
+      // a fender liner or suspension, so keep to the car's published tire size
+      const t = tires[i];
+      const clamp = THREE.MathUtils.clamp;
+      const tR = clamp(t.h / 2, R * 0.92, R * 1.1);
+      const rimR = clamp(Math.max(((d.rimIn ?? 17) * 0.0254) / 2, tR * 0.7), tR * 0.6, tR * 0.76);
+      dims = { R: tR, tw: clamp(t.w, d.tireW * 0.85, d.tireW * 1.25), rimR, dx: clamp(t.c.x - center.x, -0.04, 0.04) };
+      // loose wheel parts outside the groups (calipers, rim stripes): fixed to this corner so
+      // an aftermarket set can hide them too
+      const tb = new THREE.Box3().setFromCenterAndSize(t.c, new THREE.Vector3(dims.tw + 0.12, tR * 2 + 0.06, tR * 2 + 0.06));
+      const ob = new THREE.Box3();
+      for (const o of meshes) {
+        if (groups.some((gr) => gr.includes(o)) || o.parent?.name === 'spin') continue;
+        ob.setFromObject(o);
+        if (ob.isEmpty() || !tb.intersectsBox(ob)) continue;
+        if (tb.containsBox(ob)) wheel.attach(o);
+        else {
+          // a bigger mesh with a bit of this wheel in it: cut out the triangles inside the tire
+          const cut = carve(o, t.c, tR * 0.97, dims.tw / 2 + 0.04);
+          if (cut) wheel.attach(cut);
+        }
+      }
+    }
+    wheels.push({ holder, wheel, left: side > 0, front, sign: 1, dims });
   });
 
   // fix up colours: per-model tints for files that lost their textures, and tires that
@@ -441,7 +505,7 @@ export function instantiate(car, color, lod = false) {
     const holder = g.getObjectByName('wheel' + i);
     const wheel = holder.getObjectByName('tire');
     wheel.userData = { spin: wheel.getObjectByName('spin') };
-    return { holder, wheel, left: w.left, front: w.front, sign: 1 };
+    return { holder, wheel, left: w.left, front: w.front, sign: 1, dims: w.dims };
   });
   const paint = map.values().next().value ?? null;
   g.userData = { ...t.userData, wheels, bodyGroup: body, paint, tailMat: tails[0] ?? null, tailMats: tails };

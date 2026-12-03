@@ -113,7 +113,7 @@ export class View {
     this.setTheme(theme);
     this.track = track;
     this.cars = entrants.map((e) => {
-      const g = createCar(e.vehicle.spec, e.color, this.quality, !e.isPlayer || this.quality === 'low');
+      const g = createCar(e.vehicle.spec, e.color, this.quality, !e.isPlayer || this.quality === 'low', e.wheels);
       g.traverse((o) => {
         if (o.isMesh) o.castShadow = o.castShadow && (e.isPlayer || (this.quality !== 'low' && !g.userData.model));
       });
@@ -294,7 +294,7 @@ export class View {
   }
 
   // Turntable view of a single car for the garage.
-  showroom(spec, color) {
+  showroom(spec, color, wheels) {
     this.clear();
     const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.22, metalness: 0.2 }));
     floor.rotation.x = -Math.PI / 2;
@@ -309,7 +309,7 @@ export class View {
     this.scene.environment = this.roomEnv;
     this.scene.environmentIntensity = 0.9;
     this.renderer.toneMappingExposure = 0.9;
-    const car = createCar(spec, color, this.quality);
+    const car = createCar(spec, color, this.quality, this.quality === 'low', wheels);
     this.scene.add(car);
     this.cars = [{ group: car, entrant: null }];
     this.showcar = car;

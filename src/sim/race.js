@@ -5,8 +5,9 @@ import { Driver, DerbyDriver } from './ai.js';
 export const DT = 1 / 400;
 
 export class Entrant {
-  constructor({ vehicle, name, isPlayer = false, color, skill }) {
+  constructor({ vehicle, name, isPlayer = false, color, skill, wheels = null }) {
     this.vehicle = vehicle;
+    this.wheels = wheels;
     this.name = name;
     this.isPlayer = isPlayer;
     this.color = color;
