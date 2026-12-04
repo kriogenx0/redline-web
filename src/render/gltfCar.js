@@ -407,8 +407,11 @@ function merge(root, smooth = new Set()) {
   }
 }
 
-// Area-weighted vertex normals over every triangle that touches the same point (welded within
-// ~1/4000 of the part's size), skipping faces bent more than creaseDeg so real creases stay sharp.
+// Smooth vertex normals over every triangle that touches the same point (welded within ~1/4000
+// of the part's size). Each face counts by its corner angle at the point, not its area: with
+// area weights a long sliver next to a small face tilts the normal and the paint shows a zigzag
+// of light and dark triangles. Faces bent more than creaseDeg are left out so real creases stay
+// sharp, with a soft edge so faces near the limit don't flip in and out in a checker pattern.
 export function smoothNormals(geo, creaseDeg = 50) {
   const pos = geo.attributes.position.array;
   const n = pos.length / 3;
@@ -423,38 +426,47 @@ export function smoothNormals(geo, creaseDeg = 50) {
     if (id === undefined) table.set(k, (id = table.size));
     ids[i] = id;
   }
-  // face normals (length = 2x area, so bigger faces count more)
+  // unit face normals, and each corner's angle
   const faces = n / 3;
-  const fn = new Float32Array(faces * 3);
   const unit = new Float32Array(faces * 3);
+  const corner = new Float32Array(n);
+  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+  const P = (i, v) => v.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   for (let f = 0; f < faces; f++) {
-    const a = f * 9;
-    const ux = pos[a + 3] - pos[a], uy = pos[a + 4] - pos[a + 1], uz = pos[a + 5] - pos[a + 2];
-    const vx = pos[a + 6] - pos[a], vy = pos[a + 7] - pos[a + 1], vz = pos[a + 8] - pos[a + 2];
-    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
-    const l = Math.hypot(x, y, z) || 1;
-    fn.set([x, y, z], f * 3);
-    unit.set([x / l, y / l, z / l], f * 3);
+    P(f * 3, a); P(f * 3 + 1, b); P(f * 3 + 2, c);
+    e1.subVectors(b, a); e2.subVectors(c, a);
+    const nx = e1.y * e2.z - e1.z * e2.y, ny = e1.z * e2.x - e1.x * e2.z, nz = e1.x * e2.y - e1.y * e2.x;
+    const l = Math.hypot(nx, ny, nz);
+    if (l > 0) unit.set([nx / l, ny / l, nz / l], f * 3);
+    corner[f * 3] = e1.angleTo(e2) || 0;
+    corner[f * 3 + 1] = e1.subVectors(a, b).angleTo(e2.subVectors(c, b)) || 0;
+    corner[f * 3 + 2] = Math.max(0, Math.PI - corner[f * 3] - corner[f * 3 + 1]);
   }
-  // faces around each welded point
+  // corners around each welded point
   const count = new Int32Array(table.size + 1);
   for (let i = 0; i < n; i++) count[ids[i] + 1]++;
   for (let i = 1; i <= table.size; i++) count[i] += count[i - 1];
   const fill = count.slice();
   const around = new Int32Array(n);
-  for (let i = 0; i < n; i++) around[fill[ids[i]]++] = (i / 3) | 0;
-  const cos = Math.cos(THREE.MathUtils.degToRad(creaseDeg));
+  for (let i = 0; i < n; i++) around[fill[ids[i]]++] = i;
+  const hard = Math.cos(THREE.MathUtils.degToRad(creaseDeg));
+  const soft = Math.cos(THREE.MathUtils.degToRad(creaseDeg * 0.7));
   const out = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
     const f = (i / 3) | 0;
     let x = 0, y = 0, z = 0;
     for (let j = count[ids[i]]; j < count[ids[i] + 1]; j++) {
-      const g = around[j];
-      if (unit[f * 3] * unit[g * 3] + unit[f * 3 + 1] * unit[g * 3 + 1] + unit[f * 3 + 2] * unit[g * 3 + 2] < cos) continue;
-      x += fn[g * 3]; y += fn[g * 3 + 1]; z += fn[g * 3 + 2];
+      const k = around[j];
+      const g = (k / 3) | 0;
+      const d = unit[f * 3] * unit[g * 3] + unit[f * 3 + 1] * unit[g * 3 + 1] + unit[f * 3 + 2] * unit[g * 3 + 2];
+      if (d <= hard) continue;
+      const t = Math.min(1, (d - hard) / (soft - hard));
+      const w = corner[k] * t * t * (3 - 2 * t);
+      x += unit[g * 3] * w; y += unit[g * 3 + 1] * w; z += unit[g * 3 + 2] * w;
     }
     const l = Math.hypot(x, y, z);
-    if (l > 0) out.set([x / l, y / l, z / l], i * 3);
+    if (l > 1e-8) out.set([x / l, y / l, z / l], i * 3);
     else out.set([unit[f * 3], unit[f * 3 + 1], unit[f * 3 + 2]], i * 3);
   }
   geo.setAttribute('normal', new THREE.BufferAttribute(out, 3));

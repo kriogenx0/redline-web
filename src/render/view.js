@@ -2,13 +2,17 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildWorld, setTreeLights } from './world.js';
 import { createCar, updateCar } from './carMesh.js';
 
 export const QUALITY = {
-  low: { name: 'Low', pixels: 1, shadow: 1024, shadows: true, aa: false },
-  medium: { name: 'Medium', pixels: 1.25, shadow: 2048, shadows: true, aa: true },
-  high: { name: 'High', pixels: 1.6, shadow: 4096, shadows: true, aa: true },
+  low: { name: 'Low', pixels: 1, shadow: 1024, shadows: true, aa: false, ao: false },
+  medium: { name: 'Medium', pixels: 1.25, shadow: 2048, shadows: true, aa: true, ao: false },
+  high: { name: 'High', pixels: 1.6, shadow: 4096, shadows: true, aa: true, ao: true },
 };
 
 // Outdoor light per theme. sun/sky/env are light intensities, clouds is sky cover (0-1).
@@ -18,6 +22,10 @@ const SUN = {
   snow: { elev: 21, azim: 160, exposure: 0.25, turbidity: 2.4, rayleigh: 2.2, sun: 10, sky: 0.2, env: 0.28, clouds: 0.3, haze: 0.0003 },
   city: { elev: 24, azim: 250, exposure: 0.34, turbidity: 4, rayleigh: 2.4, sun: 10.5, sky: 0.3, env: 0.34, clouds: 0.28, haze: 0.0004 },
 };
+
+// Sky light against direct sun. Real shade is about a fifth as bright as full sun; less than
+// that and the sides of cars facing away from the sun go almost black.
+const FILL = 1.7;
 
 // Sunlight color for a given elevation: warmer as the sun gets low.
 function sunColor(elev) {
@@ -65,13 +73,43 @@ export class View {
       this.sun.shadow.map.dispose();
       this.sun.shadow.map = null;
     }
+    this.setupComposer(Q.ao);
     this.resize();
+  }
+
+  // Ambient occlusion: darkens creases, wheel arches, the ground under cars and the base of
+  // walls and trees, where sky light can't reach. Without it everything looks pasted on.
+  setupComposer(on) {
+    if (this.composer) {
+      this.composer.dispose();
+      this.composer = null;
+    }
+    if (!on) return;
+    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+    this.composer = new EffectComposer(this.renderer, rt);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    const ao = new SceneAO(this.scene, this.camera, 1, 1);
+    ao.updateGtaoMaterial({ radius: 1.6, distanceExponent: 1.6, thickness: 1.5, scale: 1.1, samples: 24, distanceFallOff: 1 });
+    ao.updatePdMaterial({ lumaPhi: 4, depthPhi: 2, normalPhi: 3, radius: 10, rings: 3, samples: 24 });
+    ao.blendIntensity = 0.8;
+    this.composer.addPass(ao);
+    this.composer.addPass(new OutputPass());
+    this.ao = ao;
+  }
+
+  draw() {
+    if (this.composer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 
   resize() {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h, false);
+    if (this.composer) {
+      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      this.composer.setSize(w, h);
+    }
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -113,11 +151,11 @@ export class View {
     if (this.envRT) this.envRT.dispose();
     this.envRT = this.pmrem.fromScene(envScene, 0, 0.1, 2000);
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = s.env;
+    this.scene.environmentIntensity = s.env * FILL;
     // sky fill: horizon-tinted from above, bounced ground color from below
     this.hemi.color.copy(horizon).lerp(new THREE.Color(0x9cc0ff), 0.5).multiplyScalar(1 / Math.max(horizon.r, horizon.g, horizon.b, 1e-3));
     this.hemi.groundColor.set(theme === 'snow' ? 0xd0d8e0 : theme === 'desert' ? 0x8a7350 : theme === 'city' ? 0x55565a : 0x4f5a3a);
-    this.hemi.intensity = s.sky;
+    this.hemi.intensity = s.sky * FILL;
     this.scene.fog = new THREE.FogExp2(horizon, s.haze);
   }
 
@@ -167,7 +205,11 @@ export class View {
     this.cars = entrants.map((e) => {
       const g = createCar(e.vehicle.spec, e.color, this.quality, !e.isPlayer || this.quality === 'low', e.wheels);
       g.traverse((o) => {
-        if (o.isMesh) o.castShadow = o.castShadow && (e.isPlayer || (this.quality !== 'low' && !g.userData.model));
+        if (!o.isMesh) return;
+        // on high every car casts a real shadow; lower levels keep it to the player's car
+        o.castShadow = o.castShadow && (e.isPlayer || this.quality === 'high' || (this.quality !== 'low' && !g.userData.model));
+        // cars take shadows from each other, their own wings and mirrors, and the scenery
+        if (this.quality !== 'low' && o.castShadow) o.receiveShadow = true;
       });
       this.scene.add(g);
       return { group: g, entrant: e };
@@ -253,7 +295,7 @@ export class View {
     if (session?.mode === 'drag' && this.world) setTreeLights(this.world, session.tree.stage, session.tree.foul);
     this.smoke.update(dt);
     this.updateCamera(dt, session);
-    this.renderer.render(this.scene, this.camera);
+    this.draw();
   }
 
   updateCamera(dt, session) {
@@ -398,7 +440,23 @@ export class View {
     this.camera.lookAt(0, 0.7, 0);
     this.camera.fov = 45;
     this.camera.updateProjectionMatrix();
-    this.renderer.render(this.scene, this.camera);
+    this.draw();
+  }
+}
+
+// GTAO that also leaves out see-through overlays (tire marks, blob shadows, the ghost car),
+// which would otherwise occlude the road they lie on.
+class SceneAO extends GTAOPass {
+  _overrideVisibility() {
+    const cache = this._visibilityCache;
+    this.scene.traverse((o) => {
+      if (!o.visible) return;
+      const mt = o.material;
+      if (o.isPoints || o.isLine || o.isSprite || (o.isMesh && mt && !Array.isArray(mt) && mt.transparent && !mt.depthWrite)) {
+        o.visible = false;
+        cache.push(o);
+      }
+    });
   }
 }
 

@@ -336,15 +336,15 @@ function scatterTrees(root, track, theme, r, quality) {
   if (theme === 'desert') {
     crownGeo = new THREE.DodecahedronGeometry(1.1, 0);
     crownGeo.translate(0, 0.6, 0);
-    crownMat = new THREE.MeshStandardMaterial({ color: 0x6f7a3d, roughness: 1, flatShading: true });
+    crownMat = new THREE.MeshStandardMaterial({ color: 0x6f7a3d, roughness: 1 });
   } else if (theme === 'snow' || track.kind === 'stage') {
     crownGeo = new THREE.ConeGeometry(2.2, 7, 7);
     crownGeo.translate(0, 5.6, 0);
-    crownMat = new THREE.MeshStandardMaterial({ color: theme === 'snow' ? 0x2e4a3a : 0x24452a, roughness: 1, flatShading: true });
+    crownMat = new THREE.MeshStandardMaterial({ color: theme === 'snow' ? 0x2e4a3a : 0x24452a, roughness: 1 });
   } else {
     crownGeo = new THREE.IcosahedronGeometry(2.6, 1);
     crownGeo.translate(0, 4.6, 0);
-    crownMat = new THREE.MeshStandardMaterial({ color: 0x3b6b2d, roughness: 1, flatShading: true });
+    crownMat = new THREE.MeshStandardMaterial({ color: 0x3b6b2d, roughness: 1 });
   }
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a4030, roughness: 1 });
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
