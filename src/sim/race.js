@@ -69,7 +69,7 @@ export class Session {
     const tr = this.track;
     const es = this.entrants;
     // player starts at the back in races (classic), front in solo modes
-    if (this.mode === 'derby') {
+    if (this.mode === 'derby' || tr.kind === 'arena') {
       es.forEach((e, i) => {
         const a = (i / es.length) * Math.PI * 2;
         const p = tr.poseAt(a, 0);
