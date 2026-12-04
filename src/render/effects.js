@@ -249,3 +249,80 @@ export class Smoke {
     this.aSize.needsUpdate = true;
   }
 }
+
+// Ground shadows of trees beyond the reach of the shadow map, which only covers the ~180 m
+// around the car. Each is a soft ellipse cast away from the sun; close to the car they fade out
+// so the real shadows take over without doubling up.
+export class FarShadows {
+  constructor(spots, sunDir, inner, outer) {
+    const elev = Math.max(0.15, Math.asin(Math.min(1, sunDir.y)));
+    const hx = -sunDir.x;
+    const hz = -sunDir.z;
+    const hl = Math.hypot(hx, hz) || 1;
+    const dx = hx / hl;
+    const dz = hz / hl;
+    const n = spots.length;
+    const data = new Float32Array(n * 4); // x, z, y, radius
+    for (let i = 0; i < n; i++) {
+      const [x, y, z, cy, cr] = spots[i];
+      const off = cy / Math.tan(elev);
+      data.set([x + dx * off, z + dz * off, y + 0.06, cr], i * 4);
+    }
+    const base = new THREE.PlaneGeometry(1, 1);
+    base.rotateX(-Math.PI / 2);
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.index = base.index;
+    geo.setAttribute('position', base.attributes.position);
+    geo.setAttribute('uv', base.attributes.uv);
+    geo.setAttribute('aSpot', new THREE.InstancedBufferAttribute(data, 4));
+    geo.instanceCount = n;
+    this.center = new THREE.Vector3();
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        center: { value: this.center },
+        dir: { value: new THREE.Vector2(dx, dz) },
+        stretch: { value: 1 / Math.sin(elev) },
+        fade: { value: new THREE.Vector2(inner, outer) },
+        strength: { value: 0.42 },
+      },
+      vertexShader: `attribute vec4 aSpot; uniform vec2 dir; uniform float stretch;
+        varying vec2 vUv; varying vec3 vWorld;
+        void main(){
+          vUv = uv;
+          // long axis along the shadow direction
+          vec2 along = dir * position.z * aSpot.w * 2.0 * stretch;
+          vec2 across = vec2(-dir.y, dir.x) * position.x * aSpot.w * 2.0;
+          vec3 p = vec3(aSpot.x + along.x + across.x, aSpot.z, aSpot.y + along.y + across.y);
+          vWorld = p;
+          gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+        }`,
+      fragmentShader: `uniform vec3 center; uniform vec2 fade; uniform float strength;
+        varying vec2 vUv; varying vec3 vWorld;
+        void main(){
+          float r = length(vUv - 0.5) * 2.0;
+          float a = (1.0 - smoothstep(0.15, 1.0, r)) * strength;
+          a *= smoothstep(fade.x, fade.y, distance(vWorld.xz, center.xz));
+          if (a < 0.004) discard;
+          gl_FragColor = vec4(0.0, 0.0, 0.0, a);
+        }`,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+    });
+    this.mesh = new THREE.Mesh(geo, mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+  }
+
+  // the point the shadow map is centered on
+  update(center) {
+    this.center.copy(center);
+  }
+
+  dispose() {
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
+  }
+}

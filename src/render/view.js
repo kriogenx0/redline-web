@@ -8,7 +8,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildWorld, setTreeLights } from './world.js';
 import { createCar, updateCar } from './carMesh.js';
-import { Skids, Smoke } from './effects.js';
+import { Skids, Smoke, FarShadows } from './effects.js';
 import { MotionBlurPass } from './motionBlur.js';
 
 export const QUALITY = {
@@ -19,10 +19,10 @@ export const QUALITY = {
 
 // Outdoor light per theme. sun/sky/env are light intensities, clouds is sky cover (0-1).
 const SUN = {
-  green: { elev: 33, azim: 140, exposure: 0.31, turbidity: 3.2, rayleigh: 2.0, sun: 12, sky: 0.24, env: 0.27, clouds: 0.35, haze: 0.00032 },
+  green: { elev: 42, azim: 140, exposure: 0.31, turbidity: 3.2, rayleigh: 2.0, sun: 12, sky: 0.24, env: 0.27, clouds: 0.35, haze: 0.00032 },
   desert: { elev: 48, azim: 200, exposure: 0.27, turbidity: 6, rayleigh: 1.2, sun: 13, sky: 0.17, env: 0.25, clouds: 0.12, haze: 0.00042 },
-  snow: { elev: 21, azim: 160, exposure: 0.25, turbidity: 2.4, rayleigh: 2.2, sun: 10, sky: 0.2, env: 0.28, clouds: 0.3, haze: 0.0003 },
-  city: { elev: 24, azim: 250, exposure: 0.34, turbidity: 4, rayleigh: 2.4, sun: 10.5, sky: 0.3, env: 0.34, clouds: 0.28, haze: 0.0004 },
+  snow: { elev: 26, azim: 160, exposure: 0.25, turbidity: 2.4, rayleigh: 2.2, sun: 10, sky: 0.2, env: 0.28, clouds: 0.3, haze: 0.0003 },
+  city: { elev: 34, azim: 250, exposure: 0.34, turbidity: 4, rayleigh: 2.4, sun: 10.5, sky: 0.3, env: 0.34, clouds: 0.28, haze: 0.0004 },
 };
 
 // Sky light against direct sun. Real shade is about a fifth as bright as full sun; less than
@@ -54,6 +54,9 @@ export class View {
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
     this.hemi = new THREE.HemisphereLight(0xbfd9ff, 0x4a5a3a, 0.6);
+    // showroom fill light, opposite the key; off outdoors (the sky does that job there)
+    this.fill = new THREE.DirectionalLight(0xdfe8ff, 0);
+    this.scene.add(this.fill);
     this.scene.add(this.hemi);
     this.cars = [];
     this.camMode = 0;
@@ -166,6 +169,7 @@ export class View {
     };
     setSky(this.sky);
     this.renderer.toneMappingExposure = s.exposure;
+    this.fill.intensity = 0;
     // direct sun carries most of the light so shapes and shadows read clearly
     this.sun.color.copy(sunColor(s.elev));
     this.sun.intensity = s.sun;
@@ -238,6 +242,12 @@ export class View {
     this.scene.add(root);
     this.setTheme(theme);
     this.track = track;
+    const spots = root.userData.treeSpots;
+    if (spots?.length) {
+      const ext = this.shadowExtent();
+      this.farShadows = new FarShadows(spots, this.sunDir, ext * 0.62, ext * 0.92);
+      root.add(this.farShadows.mesh);
+    }
     this.cars = entrants.map((e) => {
       const g = createCar(e.vehicle.spec, e.paint ?? e.color, this.quality, !e.isPlayer || this.quality === 'low', e.wheels);
       g.traverse((o) => {
@@ -285,6 +295,7 @@ export class View {
       this.scene.remove(this.world);
       disposeTree(this.world);
     }
+    this.farShadows = null;
     for (const c of this.cars) {
       this.scene.remove(c.group);
       disposeTree(c.group);
@@ -410,8 +421,9 @@ export class View {
     const tgt = new THREE.Vector3(v.x + fx * 25, v.y, v.z + fz * 25);
     this.sun.target.position.copy(tgt);
     this.sun.position.copy(tgt).addScaledVector(this.sunDir ?? new THREE.Vector3(0.5, 1, 0.3), 200);
+    this.farShadows?.update(tgt);
     const sc = this.sun.shadow.camera;
-    const ext = this.quality === 'low' ? 60 : 90;
+    const ext = this.shadowExtent();
     sc.left = -ext;
     sc.right = ext;
     sc.top = ext;
@@ -421,7 +433,12 @@ export class View {
     sc.updateProjectionMatrix();
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.04;
-    this.sun.shadow.radius = this.quality === 'low' ? 1 : 2.5;
+    this.sun.shadow.radius = this.quality === 'low' ? 1 : this.quality === 'medium' ? 2.5 : 4;
+  }
+
+  // half-width of the area around the car the shadow map covers
+  shadowExtent() {
+    return this.quality === 'low' ? 60 : 90;
   }
 
   updateGhost(sample) {
@@ -438,7 +455,7 @@ export class View {
   // Turntable view of a single car for the garage.
   showroom(spec, color, wheels) {
     this.clear();
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.22, metalness: 0.2 }));
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.75, metalness: 0, envMapIntensity: 0.25 }));
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     const g = new THREE.Group();
@@ -449,18 +466,25 @@ export class View {
     this.scene.fog = null;
     if (!this.roomEnv) this.roomEnv = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environment = this.roomEnv;
-    this.scene.environmentIntensity = 0.9;
-    this.renderer.toneMappingExposure = 0.9;
-    this.hemi.color.set(0xbfd9ff);
-    this.hemi.groundColor.set(0x4a5a3a);
-    this.hemi.intensity = 0.6;
+    // a large soft key 45 degrees off to the side and above, a weaker fill from the other side,
+    // and a dim studio around them, so the body reads in light and shade instead of evenly lit
+    this.scene.environmentIntensity = 0.55;
+    this.renderer.toneMappingExposure = 0.95;
+    this.hemi.color.set(0xd6e2f5);
+    this.hemi.groundColor.set(0x2e2c2a);
+    this.hemi.intensity = 0.3;
     const car = createCar(spec, color, this.quality, this.quality === 'low', wheels);
     this.scene.add(car);
     this.cars = [{ group: car, entrant: null }];
     this.showcar = car;
-    this.sunDir = new THREE.Vector3(0.35, 1, 0.45).normalize();
-    this.sun.intensity = 2.2;
-    this.sun.color.set(0xffffff);
+    const el = THREE.MathUtils.degToRad(35);
+    const az = THREE.MathUtils.degToRad(45);
+    this.sunDir = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+    this.sun.intensity = 3.4;
+    this.sun.color.set(0xfff6ea);
+    this.sun.shadow.radius = 7;
+    this.fill.position.set(-Math.sin(az) * 0.8, 0.35, -Math.cos(az) * 0.8).multiplyScalar(50);
+    this.fill.intensity = 0.7;
     this.sun.target.position.set(0, 0, 0);
     this.sun.position.copy(this.sunDir).multiplyScalar(50);
     const sc = this.sun.shadow.camera;

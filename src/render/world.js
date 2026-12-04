@@ -2,76 +2,59 @@
 import * as THREE from 'three';
 import { rng, hashString } from '../sim/math.js';
 import { buildTrackside } from './trackside.js';
-
-const COLORS = {
-  asphalt: '#3b3d42',
-  concrete: '#8d8d88',
-  dirt: '#7a5a3c',
-  gravel: '#8f8576',
-  grass: '#4f7536',
-  sand: '#c9ad7a',
-  snow: '#e9eef3',
-  mud: '#4f3b28',
-  prepped: '#2a2a2c',
-  kerb: '#c33',
-};
-
-function noiseTexture(base, { size = 256, grain = 26, streaks = false, repeat = 1, patches = 0 } = {}) {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const g = c.getContext('2d');
-  g.fillStyle = base;
-  g.fillRect(0, 0, size, size);
-  const r = rng(hashString(base) + size);
-  // soft lighter and darker patches so open ground isn't one flat color under strong sun
-  for (let k = 0; k < patches; k++) {
-    const x = r() * size;
-    const y = r() * size;
-    const rad = size * (0.05 + r() * 0.18);
-    const light = r() < 0.5;
-    for (const ox of [-size, 0, size]) {
-      for (const oy of [-size, 0, size]) {
-        const grd = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, rad);
-        grd.addColorStop(0, light ? 'rgba(255,240,170,0.10)' : 'rgba(20,30,0,0.13)');
-        grd.addColorStop(1, 'rgba(0,0,0,0)');
-        g.fillStyle = grd;
-        g.fillRect(x + ox - rad, y + oy - rad, rad * 2, rad * 2);
-      }
-    }
-  }
-  const img = g.getImageData(0, 0, size, size);
-  const d = img.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const n = (r() - 0.5) * grain;
-    d[i] = Math.max(0, Math.min(255, d[i] + n));
-    d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n));
-    d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n));
-  }
-  g.putImageData(img, 0, 0);
-  if (streaks) {
-    g.globalAlpha = 0.06;
-    for (let k = 0; k < 40; k++) {
-      g.fillStyle = r() < 0.5 ? '#000' : '#fff';
-      g.fillRect(r() * size, 0, 1 + r() * 3, size);
-    }
-    g.globalAlpha = 1;
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  t.repeat.set(repeat, repeat);
-  return t;
-}
+import { groundTextures, wallTextures, kerbTextures } from './textures.js';
 
 const texCache = new Map();
-function surfaceMaterial(kind) {
-  if (texCache.has(kind)) return texCache.get(kind);
-  const base = COLORS[kind] ?? COLORS.asphalt;
-  const map = noiseTexture(base, { grain: kind === 'asphalt' ? 22 : 40, streaks: kind === 'asphalt' || kind === 'dirt', patches: ['grass', 'sand', 'dirt', 'mud', 'snow', 'gravel'].includes(kind) ? 26 : 0 });
-  const mat = new THREE.MeshStandardMaterial({ map, roughness: kind === 'snow' ? 0.7 : 0.95, metalness: 0 });
-  texCache.set(kind, mat);
+// Ground surfaces with a color map, small-scale bumps (normal map) and varied shine (roughness
+// map), so sunlight picks out the stones in the asphalt and the blades in the grass.
+function surfaceMaterial(kind, quality = 'high') {
+  const key = kind + ':' + quality;
+  if (texCache.has(key)) return texCache.get(key);
+  const t = groundTextures(kind, quality);
+  const mat = new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap, roughness: 1, metalness: 0 });
+  const ns = kind === 'asphalt' || kind === 'concrete' ? 0.6 : 0.9;
+  mat.normalScale.set(ns, ns);
+  texCache.set(key, mat);
   return mat;
+}
+
+// Mown grass beside the track: alternating light and dark stripes along it, about 2 m wide.
+function mownMaterial(base) {
+  const mat = base.clone();
+  mat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>
+      diffuseColor.rgb *= 1.0 + 0.09 * smoothstep(-0.25, 0.25, sin(vMapUv.x * 6.2832));`,
+    );
+  };
+  mat.customProgramCacheKey = () => 'mown';
+  return mat;
+}
+
+// Gentle color drift over tens of meters (vertex colors), so the tiled texture doesn't repeat
+// visibly into the distance.
+function macroTint(geo, scale, amount, seed) {
+  const pos = geo.attributes.position;
+  const r = rng(seed);
+  const g = [];
+  for (let k = 0; k < 64; k++) g.push(r());
+  const n1 = (x) => {
+    const i = Math.floor(x);
+    const f = x - i;
+    const a = g[((i % 64) + 64) % 64];
+    const b = g[(((i + 1) % 64) + 64) % 64];
+    return a + (b - a) * f * f * (3 - 2 * f);
+  };
+  const col = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i) / scale;
+    const z = (pos.getZ(i) || pos.getY(i)) / scale;
+    const v = (n1(x) + n1(z + 17.3) + n1((x + z) * 0.7 + 5.1)) / 3;
+    const k = 1 + (v - 0.5) * 2 * amount;
+    col.set([k, k, k * (1 - (v - 0.5) * amount * 0.6)], i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
 }
 
 export function themeFor(track, venue) {
@@ -123,6 +106,22 @@ function strip(track, a, b, { yLift = 0, step = 1, uScale = 0.1, vScale = 0.25, 
   return geo;
 }
 
+function rubberEdge() {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 4;
+  const g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, 64, 0);
+  grd.addColorStop(0, '#000');
+  grd.addColorStop(0.35, '#ccc');
+  grd.addColorStop(0.5, '#fff');
+  grd.addColorStop(0.65, '#ccc');
+  grd.addColorStop(1, '#000');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 64, 4);
+  return new THREE.CanvasTexture(c);
+}
+
 function heightAtLat(track, i, lat) {
   const hw = track.halfW[i];
   const l = Math.max(-hw - 2, Math.min(hw + 2, lat));
@@ -141,13 +140,16 @@ export function buildWorld(track, venue, quality) {
   const cz = (b.minZ + b.maxZ) / 2;
   const span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) + 1200;
   const groundKind = theme === 'snow' ? 'snow' : theme === 'desert' ? 'sand' : track.runoff === 'mud' ? 'mud' : 'grass';
-  const groundMat = surfaceMaterial(groundKind).clone();
-  groundMat.map = groundMat.map.clone();
-  groundMat.map.repeat.set(span / 18, span / 18);
-  groundMat.map.needsUpdate = true;
+  const groundMat = surfaceMaterial(groundKind, quality).clone();
+  groundMat.vertexColors = true;
   let minY = 0;
   if (track.kind !== 'arena') for (let i = 0; i < track.n; i++) minY = Math.min(minY, track.y[i]);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(span, span), groundMat);
+  const groundGeo = new THREE.PlaneGeometry(span, span, 96, 96);
+  // one texture tile per 8 m, with slow patches of lusher and drier ground on top
+  const guv = groundGeo.attributes.uv;
+  for (let i = 0; i < guv.count; i++) guv.setXY(i, guv.getX(i) * (span / 8), guv.getY(i) * (span / 8));
+  macroTint(groundGeo, 40, 0.2, seed);
+  const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(cx, minY - 0.25, cz);
   ground.receiveShadow = true;
@@ -158,23 +160,43 @@ export function buildWorld(track, venue, quality) {
     return { root, theme };
   }
 
-  const roadMat = surfaceMaterial(track.surfaceName);
-  const runMat = surfaceMaterial(track.runoff === 'concrete' ? 'concrete' : track.runoff);
-  // runoff (under the road so the road sits on top)
+  const roadMat = surfaceMaterial(track.surfaceName, quality).clone();
+  roadMat.vertexColors = true;
+  const runKind = track.runoff === 'concrete' ? 'concrete' : track.runoff;
+  const runBase = surfaceMaterial(runKind, quality);
+  const runMat = runKind === 'grass' && track.kind !== 'stage' ? mownMaterial(runBase) : runBase.clone();
+  runMat.vertexColors = true;
+  // runoff (under the road so the road sits on top); one tile per 4 m each way
   const hw = (i) => track.halfW[i];
   const wall = (i) => track.wallAt(i);
-  const run1 = new THREE.Mesh(strip(track, (i) => hw(i) - 0.2, (i) => wall(i) + 0.5, { yLift: 0.01 }), runMat);
-  const run2 = new THREE.Mesh(strip(track, (i) => -wall(i) - 0.5, (i) => -hw(i) + 0.2, { yLift: 0.01 }), runMat);
+  const run1 = new THREE.Mesh(strip(track, (i) => hw(i) - 0.2, (i) => wall(i) + 0.5, { yLift: 0.01, uScale: 0.25 }), runMat);
+  const run2 = new THREE.Mesh(strip(track, (i) => -wall(i) - 0.5, (i) => -hw(i) + 0.2, { yLift: 0.01, uScale: 0.25 }), runMat);
+  macroTint(run1.geometry, 40, 0.2, seed);
+  macroTint(run2.geometry, 40, 0.2, seed);
   run1.receiveShadow = run2.receiveShadow = true;
   root.add(run1, run2);
-  const road = new THREE.Mesh(strip(track, (i) => hw(i), (i) => -hw(i), { yLift: 0.05, uScale: 0.08, vScale: 0.08 }), roadMat);
+  // road: one tile per 5 m, darker and lighter stretches where it was laid at different times
+  const roadGeo = strip(track, (i) => hw(i), (i) => -hw(i), { yLift: 0.05, uScale: 0.2, vScale: 0.2 });
+  macroTint(roadGeo, 45, 0.1, seed + 1);
+  const road = new THREE.Mesh(roadGeo, roadMat);
   road.receiveShadow = true;
   root.add(road);
+  // the racing line: rubber laid down by thousands of laps darkens and smooths the middle
+  if (track.surfaceName === 'asphalt' && track.kind !== 'stage') {
+    const rub = strip(track, (i) => hw(i) * 0.55, (i) => -hw(i) * 0.55, { yLift: 0.055 });
+    const ruv = rub.attributes.uv;
+    for (let k = 0; k < ruv.count; k++) ruv.setX(k, k % 2);
+    const rubMat = new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.55, transparent: true, opacity: 0.45, alphaMap: rubberEdge(), depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    const rubber = new THREE.Mesh(rub, rubMat);
+    rubber.receiveShadow = true;
+    rubber.renderOrder = 1;
+    root.add(rubber);
+  }
   if (track.mixed) {
     for (const [a, bb, s] of track.mixed) {
       const from = Math.floor(a * track.n);
       const to = Math.floor(bb * track.n);
-      const m = new THREE.Mesh(strip(track, (i) => hw(i), (i) => -hw(i), { yLift: 0.07, from, to }), surfaceMaterial(s));
+      const m = new THREE.Mesh(strip(track, (i) => hw(i), (i) => -hw(i), { yLift: 0.07, from, to }), surfaceMaterial(s, quality));
       m.receiveShadow = true;
       root.add(m);
     }
@@ -193,22 +215,8 @@ export function buildWorld(track, venue, quality) {
   }
   // kerbs where the track bends hard
   if (track.def.kerbs !== false && track.surfaceName === 'asphalt') {
-    const kerbTex = (() => {
-      const c = document.createElement('canvas');
-      c.width = 4;
-      c.height = 32;
-      const g = c.getContext('2d');
-      g.fillStyle = '#d22';
-      g.fillRect(0, 0, 4, 16);
-      g.fillStyle = '#eee';
-      g.fillRect(0, 16, 4, 16);
-      const t = new THREE.CanvasTexture(c);
-      t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      t.colorSpace = THREE.SRGBColorSpace;
-      t.magFilter = THREE.NearestFilter;
-      return t;
-    })();
-    const kerbMat = new THREE.MeshStandardMaterial({ map: kerbTex, roughness: 0.7 });
+    const kt = kerbTextures();
+    const kerbMat = new THREE.MeshStandardMaterial({ map: kt.map, normalMap: kt.normalMap, roughnessMap: kt.roughnessMap, roughness: 1 });
     let start = -1;
     for (let k = 0; k <= track.n; k++) {
       const i = track.idx(k);
@@ -229,15 +237,18 @@ export function buildWorld(track, venue, quality) {
   // barriers
   if (track.walls !== false) {
     const isStage = track.kind === 'stage';
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: isStage ? (theme === 'snow' ? 0xf2f5f8 : 0x5d4b33) : track.def.apron ? 0xdedede : 0xb9bcc0,
-      roughness: 0.85,
-    });
+    const wallCol = isStage ? (theme === 'snow' ? 0xf2f5f8 : 0x5d4b33) : track.def.apron ? 0xdedede : 0xb9bcc0;
+    const wt = wallTextures(wallCol);
+    const wallMat = new THREE.MeshStandardMaterial({ map: wt.map, normalMap: wt.normalMap, roughnessMap: wt.roughnessMap, roughness: 1 });
     const wallH = isStage ? 0.7 : track.def.apron ? 1.3 : 1.0;
     for (const side of [1, -1]) {
       const pos = [];
+      const uv = [];
       const idx = [];
       let row = 0;
+      let run = 0;
+      let px = null;
+      let pz = null;
       const end = track.closed ? track.n : track.n - 1;
       for (let k = 0; k <= end; k += 2) {
         const i = track.idx(k);
@@ -245,7 +256,12 @@ export function buildWorld(track, venue, quality) {
         const x = track.x[i] + track.tz[i] * w;
         const z = track.z[i] - track.tx[i] * w;
         const y = heightAtLat(track, i, w);
+        if (px !== null) run += Math.hypot(x - px, z - pz);
+        px = x;
+        pz = z;
         pos.push(x, y - 0.3, z, x, y + wallH, z);
+        // a joint between concrete panels every 4 m
+        uv.push(run / 4, 0, run / 4, 1);
         if (row > 0) {
           const p = (row - 1) * 2;
           if (side > 0) idx.push(p, p + 2, p + 1, p + 1, p + 2, p + 3);
@@ -255,6 +271,7 @@ export function buildWorld(track, venue, quality) {
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       geo.setIndex(idx);
       geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, wallMat);
@@ -335,6 +352,9 @@ function scatterTrees(root, track, theme, r, quality) {
   trunkGeo.translate(0, 1.1, 0);
   let crownGeo;
   let crownMat;
+  const spots = [];
+  const crownY = theme === 'desert' ? 0.6 : theme === 'snow' || track.kind === 'stage' ? 4.5 : 4.6;
+  const crownR = theme === 'desert' ? 1.1 : theme === 'snow' || track.kind === 'stage' ? 1.8 : 2.6;
   if (theme === 'desert') {
     crownGeo = new THREE.DodecahedronGeometry(1.1, 0);
     crownGeo.translate(0, 0.6, 0);
@@ -375,11 +395,14 @@ function scatterTrees(root, track, theme, r, quality) {
     m.compose(pos, q, sc);
     trunks.setMatrixAt(placed, m);
     crowns.setMatrixAt(placed, m);
+    spots.push([x, track.y[nq.i] - 0.2, z, s * crownY, s * crownR]);
     color.setHSL(0.27 + (r() - 0.5) * 0.06, 0.4, 0.3 + r() * 0.12);
     crowns.setColorAt(placed, color);
     placed++;
   }
   trunks.count = crowns.count = placed;
+  // where each crown sits, for the far-away ground shadows the shadow map doesn't reach
+  root.userData.treeSpots = spots;
   root.add(trunks, crowns);
 }
 
@@ -428,7 +451,7 @@ function buildCity(root, track, r) {
 }
 
 function buildArena(root, arena) {
-  const mat = surfaceMaterial(arena.surfaceName);
+  const mat = surfaceMaterial(arena.surfaceName, 'high');
   const floor = new THREE.Mesh(new THREE.CircleGeometry(arena.radius + 4, 64), mat);
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = 0.02;
