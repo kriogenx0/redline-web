@@ -2,6 +2,7 @@
 // split into a body and four wheels (so wheels steer and spin), and cloned per car with its
 // own paint and brake lights.
 import * as THREE from 'three';
+import { makePaint } from './paint.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -334,9 +335,13 @@ function prepare(scene, car, m) {
   // merge to one mesh per material: models often have hundreds of parts
   merge(body, new Set(paints));
   for (const w of wheels) merge(w.wheel.userData.spin);
+  // where the paint is, in car space: liveries are laid out across this box (render/paint.js)
+  const paintBox = new THREE.Box3();
+  const paintSet = new Set(paints);
+  body.traverse((o) => { if (o.isMesh && paintSet.has(o.material)) { o.geometry.computeBoundingBox(); paintBox.union(o.geometry.boundingBox); } });
   const debug = { mats: [...area.entries()].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([mt, a]) => `${mt.name}:${a.toFixed(2)}:${mt.color?.getHexString()}${mt.map ? ':map' : ''}`), paints: paints.map((p) => p.name), tails: tails.map((t) => t.name), wheelParts: groups.map((g) => g.length), found, wheelMats: [...new Set(groups.flat().flatMap((o) => (Array.isArray(o.material) ? o.material : [o.material]).map((mt) => `${mt.name}:${mt.color?.getHexString()}:${mt.map ? 'map' : '-'}`)))].slice(0, 8), dropped: drop.length };
   const fit = found ? measureFit(body, wheels) : null;
-  root.userData = { debug, wheels, bodyGroup: body, paints, tails, length: L, width: d.W, height: d.H, model: true, fit, limits: fit?.stock ?? null };
+  root.userData = { debug, wheels, bodyGroup: body, paints, tails, length: L, width: d.W, height: d.H, model: true, fit, limits: fit?.stock ?? null, paintBox: paintBox.isEmpty() ? null : paintBox };
 
   // contact shadow
   const blob = new THREE.Mesh(new THREE.PlaneGeometry(d.W * 1.25, L * 1.08), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.5, depthWrite: false }));
@@ -493,15 +498,16 @@ function blobTex() {
   return tex;
 }
 
-// A copy of a loaded model with its own paint colour and brake-light material.
-export function instantiate(car, color, lod = false) {
+// A copy of a loaded model with its own paint job (colour string or paint object, see
+// data/paint.js) and brake-light material.
+export function instantiate(car, paint, lod = false) {
   const t = templates.get(key(car.id, lod)) ?? templates.get(key(car.id, !lod));
   const g = t.clone(true);
   const map = new Map();
   for (const p of t.userData.paints) {
-    // real car paint: a mostly diffuse base with a little metallic flake under a satin-smooth
-    // clearcoat; a mirror-like coat shows every dent in the mesh and the studio lights as blotches
-    const c = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(color), metalness: 0.25, roughness: 0.4, clearcoat: 0.8, clearcoatRoughness: 0.1, envMapIntensity: 1.0, normalMap: p.normalMap ?? null, side: p.side });
+    // the factory finish is a mostly diffuse base with a little metallic flake under a
+    // satin-smooth clearcoat; a mirror-like coat shows every dent in the mesh as blotches
+    const c = makePaint(paint, { box: t.userData.paintBox, normalMap: p.normalMap ?? null, side: p.side });
     map.set(p, c);
   }
   const tails = [];
@@ -524,7 +530,7 @@ export function instantiate(car, color, lod = false) {
     wheel.userData = { spin: wheel.getObjectByName('spin') };
     return { holder, wheel, left: w.left, front: w.front, sign: 1, dims: w.dims, fitDims: w.fitDims };
   });
-  const paint = map.values().next().value ?? null;
-  g.userData = { ...t.userData, wheels, bodyGroup: body, paint, tailMat: tails[0] ?? null, tailMats: tails };
+  const paintMat = map.values().next().value ?? null;
+  g.userData = { ...t.userData, wheels, bodyGroup: body, paint: paintMat, tailMat: tails[0] ?? null, tailMats: tails };
   return g;
 }
