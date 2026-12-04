@@ -461,7 +461,14 @@ export class View {
     this.clear();
     const g = new THREE.Group();
     if (room === 'garage') {
-      this.garageRoom ??= buildGarageRoom(this.quality);
+      if (!this.garageRoom) {
+        this.garageRoom = buildGarageRoom(this.quality);
+        // reflections come from the room itself, so paint and floor pick up the hexagon lights
+        const envScene = new THREE.Scene();
+        envScene.add(this.garageRoom, new THREE.AmbientLight(0xffffff, 0.35));
+        this.garageEnv = this.pmrem.fromScene(envScene, 0, 0.1, 60, { position: new THREE.Vector3(0, 1.2, 0) }).texture;
+        envScene.remove(this.garageRoom);
+      }
       g.add(this.garageRoom);
     } else {
       const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.75, metalness: 0, envMapIntensity: 0.25 }));
@@ -475,7 +482,7 @@ export class View {
     this.setTheme('city');
     this.scene.fog = null;
     if (!this.roomEnv) this.roomEnv = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environment = this.roomEnv;
+    this.scene.environment = room === 'garage' ? this.garageEnv : this.roomEnv;
     // a large soft key 45 degrees off to the side and above, a weaker fill from the other side,
     // and a dim studio around them, so the body reads in light and shade instead of evenly lit
     this.scene.environmentIntensity = 0.55;
@@ -503,6 +510,16 @@ export class View {
     sc.near = 1;
     sc.far = 120;
     sc.updateProjectionMatrix();
+    if (room === 'garage') {
+      // a dark shop lit from above by the light grid: key high overhead, little fill
+      this.scene.environmentIntensity = 1.5;
+      this.renderer.toneMappingExposure = 1.0;
+      this.hemi.intensity = 0.15;
+      this.fill.intensity = 0.3;
+      this.sun.intensity = 3.0;
+      this.sunDir.set(0.15, 1, 0.1).normalize();
+      this.sun.position.copy(this.sunDir).multiplyScalar(50);
+    }
     this.orbit = this.orbit ?? 0.7;
   }
 

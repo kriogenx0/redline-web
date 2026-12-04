@@ -1,10 +1,12 @@
-// The garage your cars live in: a workshop around the turntable with a polished concrete
-// floor, a painted work bay, tool chests, a workbench and pegboard, tire racks, oil drums, a
-// roll-up door and strip lights. Everything is procedural (canvas textures, simple shapes).
+// The garage your cars live in: a dark detailing-shop workshop around the turntable, lit by
+// a honeycomb of hexagon light tubes across the ceiling, with a glossy dark floor, a painted
+// work bay, walls of tool chests, tire racks, oil drums and a roll-up door. Everything is
+// procedural (canvas textures, simple shapes).
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
 
 const SIZE = 26; // room width and depth, metres (the showroom camera orbits at up to 9.5 m)
-const HEIGHT = 6.5;
+const HEIGHT = 4.6; // low enough that the hexagon lights show above the walls
 
 function canvasTex(w, h, draw, repeat = [1, 1]) {
   const c = document.createElement('canvas');
@@ -28,10 +30,10 @@ function rand(seed) {
 function concrete() {
   const r = rand(7);
   return canvasTex(512, 512, (g, w, h) => {
-    g.fillStyle = '#5c5f63';
+    g.fillStyle = '#2a2c30';
     g.fillRect(0, 0, w, h);
     for (let i = 0; i < 9000; i++) {
-      const v = 70 + r() * 40;
+      const v = 30 + r() * 26;
       g.fillStyle = `rgba(${v},${v + 2},${v + 5},${0.12 + r() * 0.2})`;
       g.fillRect(r() * w, r() * h, 1 + r() * 2, 1 + r() * 2);
     }
@@ -39,13 +41,13 @@ function concrete() {
     for (let i = 0; i < 14; i++) {
       const x = r() * w, y = r() * h, rad = 20 + r() * 70;
       const grd = g.createRadialGradient(x, y, 0, x, y, rad);
-      grd.addColorStop(0, `rgba(30,30,32,${0.12 + r() * 0.12})`);
-      grd.addColorStop(1, 'rgba(30,30,32,0)');
+      grd.addColorStop(0, `rgba(12,12,14,${0.15 + r() * 0.15})`);
+      grd.addColorStop(1, 'rgba(12,12,14,0)');
       g.fillStyle = grd;
       g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
     }
     // saw-cut control joints
-    g.strokeStyle = 'rgba(25,25,28,0.7)';
+    g.strokeStyle = 'rgba(8,8,10,0.8)';
     g.lineWidth = 2;
     g.strokeRect(1, 1, w - 2, h - 2);
   }, [SIZE / 4, SIZE / 4]);
@@ -57,13 +59,13 @@ function wallTex() {
     const wain = h * (1.2 / HEIGHT);
     for (let x = 0; x < w; x += 16) {
       const grd = g.createLinearGradient(x, 0, x + 16, 0);
-      grd.addColorStop(0, '#b9bcc0');
-      grd.addColorStop(0.5, '#d4d6d9');
-      grd.addColorStop(1, '#a9adb2');
+      grd.addColorStop(0, '#2c2f33');
+      grd.addColorStop(0.5, '#3a3d42');
+      grd.addColorStop(1, '#26292d');
       g.fillStyle = grd;
       g.fillRect(x, 0, 16, h - wain);
     }
-    g.fillStyle = '#2f3237';
+    g.fillStyle = '#141518';
     g.fillRect(0, h - wain, w, wain);
     g.fillStyle = '#e3262e';
     g.fillRect(0, h - wain - 6, w, 6);
@@ -199,6 +201,74 @@ function tire(r, w, parent, x, y, z, rx = Math.PI / 2, ry = 0) {
 }
 let TIRE;
 
+// A run of tool chests against a wall: rolling cabinets with top boxes and a steel worktop.
+// (cx, wz): centre of the run on the wall line; ry turns it to face into the room.
+function toolWall(room, cx, wz, ry, n, front, side, front2, side2, steel) {
+  const run = new THREE.Group();
+  const W = 1.5;
+  for (let i = 0; i < n; i++) {
+    const x = (i - (n - 1) / 2) * (W + 0.04);
+    const [f, sd] = i % 4 === 3 ? [front2, side2] : [front, side];
+    const tall = i % 3 === 1;
+    // box faces: +x, -x, +y, -y, +z (front), -z
+    box(W, 1.0, 0.62, [sd, sd, steel, sd, f, sd], x, 0.1, 0.36, run);
+    box(W + 0.02, 0.04, 0.66, steel, x, 1.1, 0.36, run);
+    if (tall) box(W, 1.2, 0.5, [sd, sd, sd, sd, f, sd], x, 1.14, 0.3, run);
+    else box(W, 0.48, 0.5, [sd, sd, steel, sd, f, sd], x, 1.14, 0.3, run);
+    for (const dx of [-W / 2 + 0.1, W / 2 - 0.1]) {
+      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 12), TIRE);
+      c.rotation.z = Math.PI / 2;
+      c.position.set(x + dx, 0.05, 0.6);
+      run.add(c);
+    }
+  }
+  run.rotation.y = ry;
+  run.position.set(cx, 0, wz);
+  room.add(run);
+}
+
+// A honeycomb of hexagon light tubes (pointy-top hexes, edges shared between neighbours)
+// filling a w x d rectangle at height y, with a border tube round it. One merged mesh.
+function hexLights(w, d, r, t, y) {
+  const geos = [];
+  const seen = new Set();
+  const dx = Math.sqrt(3) * r, dz = 1.5 * r;
+  const corners = (cx, cz) => [...Array(6)].map((_, k) => {
+    const a = Math.PI / 6 + (k * Math.PI) / 3;
+    return [cx + Math.cos(a) * r, cz + Math.sin(a) * r];
+  });
+  const tube = (x0, z0, x1, z1) => {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const g = new THREE.BoxGeometry(t, t * 0.6, len + t * 0.6);
+    g.rotateY(Math.atan2(x1 - x0, z1 - z0));
+    g.translate((x0 + x1) / 2, y, (z0 + z1) / 2);
+    geos.push(g);
+  };
+  const rows = Math.floor(d / 2 / dz) - 1, cols = Math.floor(w / 2 / dx) - 1;
+  for (let j = -rows; j <= rows; j++) {
+    for (let i = -cols; i <= cols; i++) {
+      const cx = i * dx + (j & 1 ? dx / 2 : 0), cz = j * dz;
+      const cs = corners(cx, cz);
+      for (let k = 0; k < 6; k++) {
+        const [a, b] = [cs[k], cs[(k + 1) % 6]];
+        const key = [Math.round((a[0] + b[0]) * 50), Math.round((a[1] + b[1]) * 50)].join(',');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        tube(a[0], a[1], b[0], b[1]);
+      }
+    }
+  }
+  // border
+  const bx = (cols + 1) * dx, bz = (rows + 1) * dz;
+  tube(-bx, -bz, bx, -bz);
+  tube(-bx, bz, bx, bz);
+  tube(-bx, -bz, -bx, bz);
+  tube(bx, -bz, bx, bz);
+  const mesh = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshBasicMaterial({ color: 0xf6f8ff, toneMapped: false }));
+  mesh.name = 'hexLights';
+  return mesh;
+}
+
 export function buildGarageRoom(quality = 'high') {
   const room = new THREE.Group();
   room.name = 'garage';
@@ -208,12 +278,12 @@ export function buildGarageRoom(quality = 'high') {
   // floor: polished sealed concrete, with a painted work bay under the car
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(SIZE, SIZE),
-    new THREE.MeshStandardMaterial({ map: concrete(), roughness: 0.32, metalness: 0.05, envMapIntensity: 0.5 }),
+    new THREE.MeshStandardMaterial({ map: concrete(), roughness: 0.42, metalness: 0, envMapIntensity: 0.9 }),
   );
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   room.add(floor);
-  const bay = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 6.6), new THREE.MeshStandardMaterial({ color: 0x3a3d42, roughness: 0.4, envMapIntensity: 0.5, polygonOffset: true, polygonOffsetFactor: -1 }));
+  const bay = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 6.6), new THREE.MeshStandardMaterial({ color: 0x1a1b1e, roughness: 0.5, envMapIntensity: 0.8, polygonOffset: true, polygonOffsetFactor: -1 }));
   bay.rotation.x = -Math.PI / 2;
   bay.position.y = 0.002;
   bay.receiveShadow = true;
@@ -230,8 +300,8 @@ export function buildGarageRoom(quality = 'high') {
     room.add(s);
   }
 
-  // walls (open to the sky so the key light still casts shadows)
-  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex(), roughness: 0.6, metalness: 0.3, envMapIntensity: 0.4 });
+  // walls (they cast no shadow, so the key light still reaches the car)
+  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex(), roughness: 0.55, metalness: 0.4, envMapIntensity: 0.6 });
   for (const [x, z, ry] of [[0, -H, 0], [0, H, Math.PI], [-H, 0, Math.PI / 2], [H, 0, -Math.PI / 2]]) {
     const w = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, HEIGHT), wallMat);
     w.position.set(x, HEIGHT / 2, z);
@@ -240,37 +310,25 @@ export function buildGarageRoom(quality = 'high') {
     room.add(w);
   }
 
-  // ceiling: dark steel deck (it casts no shadow, so the key light still reaches the car)
-  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), new THREE.MeshStandardMaterial({ color: 0x24272b, roughness: 0.8, metalness: 0.3 }));
+  // ceiling: matte black, so the light grid stands out
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), new THREE.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.9 }));
   ceil.rotation.x = Math.PI / 2;
   ceil.position.y = HEIGHT;
   room.add(ceil);
 
-  // back wall: pegboard over a workbench, red tool chests either side
-  const peg = new THREE.Mesh(new THREE.PlaneGeometry(6, 2.2), new THREE.MeshStandardMaterial({ map: pegboard(), roughness: 0.7 }));
-  peg.position.set(0, 2.45, -H + 0.03);
+  // back wall: a pegboard over a long run of tool chests
+  const peg = new THREE.Mesh(new THREE.PlaneGeometry(8, 1.6), new THREE.MeshStandardMaterial({ map: pegboard(), roughness: 0.7 }));
+  peg.position.set(0, 2.75, -H + 0.03);
   room.add(peg);
-  const steel = new THREE.MeshStandardMaterial({ color: 0x9aa0a8, roughness: 0.35, metalness: 0.8 });
-  const wood = new THREE.MeshStandardMaterial({ color: 0x7a5a3a, roughness: 0.7 });
-  box(6, 0.06, 0.8, wood, 0, 0.92, -H + 0.45, room);
-  for (const x of [-2.9, 2.9]) box(0.08, 0.92, 0.7, steel, x, 0, -H + 0.45, room);
-  box(5.8, 0.04, 0.6, steel, 0, 0.25, -H + 0.45, room);
-  const red = new THREE.MeshStandardMaterial({ map: drawers('#c4161f'), roughness: 0.35, metalness: 0.5 });
-  const redPlain = new THREE.MeshStandardMaterial({ color: 0xc4161f, roughness: 0.35, metalness: 0.5 });
-  for (const x of [-4.6, 4.6]) {
-    box(1.6, 1.05, 0.65, [redPlain, redPlain, redPlain, redPlain, red, redPlain], x, 0.1, -H + 0.4, room);
-    box(1.6, 0.55, 0.6, [redPlain, redPlain, redPlain, redPlain, red, redPlain], x, 1.15, -H + 0.38, room);
-    for (const dx of [-0.65, 0.65]) {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 12), TIRE);
-      wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(x + dx, 0.05, -H + 0.65);
-      room.add(wheel);
-    }
-  }
-
+  const steel = new THREE.MeshStandardMaterial({ color: 0x9aa0a8, roughness: 0.3, metalness: 0.85 });
+  const red = new THREE.MeshStandardMaterial({ map: drawers('#b3141c'), roughness: 0.3, metalness: 0.5 });
+  const redPlain = new THREE.MeshStandardMaterial({ color: 0xb3141c, roughness: 0.3, metalness: 0.5 });
+  const black = new THREE.MeshStandardMaterial({ map: drawers('#18191c'), roughness: 0.35, metalness: 0.4 });
+  const blackPlain = new THREE.MeshStandardMaterial({ color: 0x18191c, roughness: 0.35, metalness: 0.4 });
+  toolWall(room, 0, -H, 0, 9, red, redPlain, black, blackPlain, steel);
   // left wall: the sign, a tire rack and oil drums
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 1.3), new THREE.MeshBasicMaterial({ map: signTex(), toneMapped: false }));
-  sign.position.set(-H + 0.04, 4.6, 0);
+  sign.position.set(-H + 0.04, 3.55, 0);
   sign.rotation.y = Math.PI / 2;
   room.add(sign);
   for (const z of [-4.5, -2.7]) {
@@ -295,50 +353,24 @@ export function buildGarageRoom(quality = 'high') {
   for (let i = 0; i < 3; i++) tire(0.34, 0.25, room, -H + 1.45, 0.13 + i * 0.255, 5.9, Math.PI / 2, 0);
 
   // right wall: a roll-up door with daylight round its edges
-  const door = new THREE.Mesh(new THREE.PlaneGeometry(5.4, 4.2), new THREE.MeshStandardMaterial({ map: rollDoor(), roughness: 0.45, metalness: 0.6, envMapIntensity: 0.5 }));
-  door.position.set(H - 0.03, 2.1, -1);
+  const door = new THREE.Mesh(new THREE.PlaneGeometry(5.4, 3.7), new THREE.MeshStandardMaterial({ map: rollDoor(), roughness: 0.45, metalness: 0.6, envMapIntensity: 0.5 }));
+  door.position.set(H - 0.03, 1.85, -1);
   door.rotation.y = -Math.PI / 2;
   room.add(door);
   const frame = new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.5, metalness: 0.5 });
-  box(0.12, 4.3, 0.18, frame, H - 0.06, 0, -3.76, room, false);
-  box(0.12, 4.3, 0.18, frame, H - 0.06, 0, 1.76, room, false);
-  box(0.12, 0.35, 5.7, frame, H - 0.06, 4.2, -1, room, false);
+  box(0.12, 3.8, 0.18, frame, H - 0.06, 0, -3.76, room, false);
+  box(0.12, 3.8, 0.18, frame, H - 0.06, 0, 1.76, room, false);
+  box(0.12, 0.3, 5.7, frame, H - 0.06, 3.7, -1, room, false);
   // an air compressor and a jack by the door
   box(0.5, 0.9, 0.5, new THREE.MeshStandardMaterial({ color: 0xe0b23a, roughness: 0.4, metalness: 0.3 }), H - 0.5, 0, 3.2, room);
   box(0.35, 0.18, 1.1, redPlain, H - 0.8, 0, 4.4, room);
 
-  // front wall: shelving with boxes and parts
-  for (const x of [-3, 3]) {
-    for (const y of [0.4, 1.3, 2.2]) box(2.4, 0.04, 0.5, steel, x, y, H - 0.3, room, false);
-    for (const dx of [-1.18, 1.18]) box(0.05, 2.5, 0.05, steel, x + dx, 0, H - 0.3, room, false);
-    const r = rand(x > 0 ? 11 : 5);
-    for (const y of [0.44, 1.34, 2.24]) {
-      let bx = x - 1.05;
-      while (bx < x + 0.95) {
-        const w = 0.3 + r() * 0.35, hh = 0.2 + r() * 0.35;
-        box(w, hh, 0.38, new THREE.MeshStandardMaterial({ color: [0xb08a5a, 0x9c7a4e, 0x2a2d31, 0x3a6fbf][Math.floor(r() * 4)], roughness: 0.8 }), bx + w / 2, y, H - 0.3, room, false);
-        bx += w + 0.05;
-      }
-    }
-  }
+  // front wall: more tool chests, in black
+  toolWall(room, 0, H, Math.PI, 7, black, blackPlain, red, redPlain, steel);
 
-  // strip lights: on the walls high up, and hanging over the bay
-  const lamp = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xf4f7ff, emissiveIntensity: 2.2 });
-  const housing = new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.5, metalness: 0.6 });
-  for (const z of [-4, 0, 4]) {
-    for (const x of [-2.2, 2.2]) {
-      box(0.22, 0.08, 2.4, housing, x, 5.4, z, room, false);
-      box(0.16, 0.03, 2.3, lamp, x, 5.37, z, room, false);
-    }
-  }
-  for (const [x, z, ry] of [[0, -H + 0.08, 0], [0, H - 0.08, 0], [-H + 0.08, 0, Math.PI / 2], [H - 0.08, 0, Math.PI / 2]]) {
-    for (const off of [-7, 7]) {
-      const l = box(2.4, 0.1, 0.08, lamp, 0, 5.6, 0, room, false);
-      l.rotation.y = ry;
-      l.position.x = x + (ry ? 0 : off);
-      l.position.z = z + (ry ? off : 0);
-    }
-  }
+  // the hexagon light grid across the ceiling, framed by a light border
+  room.add(hexLights(SIZE - 2.4, SIZE - 2.4, 1.05, 0.07, HEIGHT - 0.06));
+
   if (quality === 'low') room.traverse((o) => { if (o.isMesh) o.castShadow = false; });
   return room;
 }
