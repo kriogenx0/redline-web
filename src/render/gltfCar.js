@@ -7,6 +7,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { modelFor } from '../data/carModels.js';
 import { designFor } from './carModel.js';
+import { measureFit } from './wheelFit.js';
 
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
@@ -111,7 +112,7 @@ function splitWheels(scene, d, cgShift, mb, sz) {
 }
 
 // Move the triangles of mesh o that lie inside a wheel (a cylinder along x around c) into a
-// new mesh, which is returned; o keeps the rest. null if there are none (or nothing would remain).
+// new mesh, which is returned; o keeps the rest. o itself if all of it is inside, null if none.
 function carve(o, c, r, hw) {
   if (Array.isArray(o.material)) return null;
   const geo = o.geometry, pos = geo.attributes.position;
@@ -127,7 +128,8 @@ function carve(o, c, r, hw) {
     }
     (ok ? inside : rest).push(at(i), at(i + 1), at(i + 2));
   }
-  if (inside.length < 3 || rest.length < 3) return null;
+  if (inside.length < 3) return null;
+  if (rest.length < 3) return o; // all of it is in the wheel (its bounds counted unused vertices)
   const make = (ids) => {
     const g = geo.clone();
     g.setIndex(ids);
@@ -265,16 +267,18 @@ function prepare(scene, car, m) {
       dims = { R: tR, tw: clamp(t.w, d.tireW * 0.85, d.tireW * 1.25), rimR, dx: clamp(t.c.x - center.x, -0.04, 0.04) };
       // loose wheel parts outside the groups (calipers, rim stripes): fixed to this corner so
       // an aftermarket set can hide them too
-      const tb = new THREE.Box3().setFromCenterAndSize(t.c, new THREE.Vector3(dims.tw + 0.12, tR * 2 + 0.06, tR * 2 + 0.06));
+      const axle = center.clone().add(new THREE.Vector3(dims.dx, 0, 0));
+      const tb = new THREE.Box3().setFromCenterAndSize(axle, new THREE.Vector3(dims.tw + 0.12, tR * 2 + 0.06, tR * 2 + 0.06));
       const ob = new THREE.Box3();
       for (const o of meshes) {
         if (groups.some((gr) => gr.includes(o)) || o.parent?.name === 'spin') continue;
         ob.setFromObject(o);
         if (ob.isEmpty() || !tb.intersectsBox(ob)) continue;
-        if (tb.containsBox(ob)) wheel.attach(o);
+        const named = !Array.isArray(o.material) && wheelRe.test(o.material.name ?? '');
+        if (tb.containsBox(ob) || (named && ob.getCenter(c).distanceTo(axle) < 0.15 && ob.getSize(sz).y < tR * 2.4 && sz.z < tR * 2.4 && sz.x < dims.tw * 1.6)) wheel.attach(o);
         else {
           // a bigger mesh with a bit of this wheel in it: cut out the triangles inside the tire
-          const cut = carve(o, t.c, tR * 0.97, dims.tw / 2 + 0.04);
+          const cut = carve(o, axle, tR * 0.97, dims.tw / 2 + 0.04);
           if (cut) wheel.attach(cut);
         }
       }
@@ -331,7 +335,8 @@ function prepare(scene, car, m) {
   merge(body, new Set(paints));
   for (const w of wheels) merge(w.wheel.userData.spin);
   const debug = { mats: [...area.entries()].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([mt, a]) => `${mt.name}:${a.toFixed(2)}:${mt.color?.getHexString()}${mt.map ? ':map' : ''}`), paints: paints.map((p) => p.name), tails: tails.map((t) => t.name), wheelParts: groups.map((g) => g.length), found, wheelMats: [...new Set(groups.flat().flatMap((o) => (Array.isArray(o.material) ? o.material : [o.material]).map((mt) => `${mt.name}:${mt.color?.getHexString()}:${mt.map ? 'map' : '-'}`)))].slice(0, 8), dropped: drop.length };
-  root.userData = { debug, wheels, bodyGroup: body, paints, tails, length: L, width: d.W, height: d.H, model: true };
+  const fit = found ? measureFit(body, wheels) : null;
+  root.userData = { debug, wheels, bodyGroup: body, paints, tails, length: L, width: d.W, height: d.H, model: true, fit, limits: fit?.stock ?? null };
 
   // contact shadow
   const blob = new THREE.Mesh(new THREE.PlaneGeometry(d.W * 1.25, L * 1.08), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.5, depthWrite: false }));
@@ -505,7 +510,7 @@ export function instantiate(car, color, lod = false) {
     const holder = g.getObjectByName('wheel' + i);
     const wheel = holder.getObjectByName('tire');
     wheel.userData = { spin: wheel.getObjectByName('spin') };
-    return { holder, wheel, left: w.left, front: w.front, sign: 1, dims: w.dims };
+    return { holder, wheel, left: w.left, front: w.front, sign: 1, dims: w.dims, fitDims: w.fitDims };
   });
   const paint = map.values().next().value ?? null;
   g.userData = { ...t.userData, wheels, bodyGroup: body, paint, tailMat: tails[0] ?? null, tailMats: tails };

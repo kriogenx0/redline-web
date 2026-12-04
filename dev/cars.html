@@ -31,7 +31,8 @@ if (q.get('file')) MODELS[car.id] = { ...MODELS[car.id], file: q.get('file'), ..
 const useModel = q.get('proc') ? false : await loadCarModel(car, '/');
 const g0 = useModel ? instantiate(car, colr, q.has('lod')) : buildCar(car, colr, 'high');
 const g = fitWheels(g0, q.get('wheels') ? { style: q.get('wheels'), finish: q.get('finish') ?? 'silver' } : null, q.has('lod') ? 'low' : 'high');
-if (useModel) { const v = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, steer: +(q.get('steer') ?? 0), brake: 0, wheels: [0, 1, 2, 3].map(() => ({ angle: 0 })) }; (await import('../src/render/carMesh.js')).updateCar(g, v); }
+if (q.has('noclamp')) g.userData.limits = null;
+if (useModel) { const v = { x: 0, y: 0, z: 0, yaw: 0, pitch: +(q.get('pitch') ?? 0), roll: +(q.get('roll') ?? 0), steer: +(q.get('steer') ?? 0), brake: 0, wheels: [0, 1, 2, 3].map(() => ({ angle: 0 })) }; (await import('../src/render/carMesh.js')).updateCar(g, v); }
 g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
 // center on the body
 const box = new THREE.Box3().setFromObject(g.userData.bodyGroup);

@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DESIGNS, GENERIC } from '../data/carDesigns.js';
+import { clampPose } from './wheelFit.js';
 
 const mats = {};
 function M() {
@@ -858,11 +859,13 @@ export function updateCar(group, v) {
   const ud = group.userData;
   group.position.set(v.x, v.y, v.z);
   group.rotation.set(0, v.yaw, 0);
-  ud.bodyGroup.rotation.set(v.pitch, 0, v.roll);
+  // the body leans and the front wheels turn only as far as the tires clear the bodywork
+  const [steer, pitch, roll] = clampPose(ud.limits, v.steer, v.pitch, v.roll);
+  ud.bodyGroup.rotation.set(pitch, 0, roll);
   for (let i = 0; i < 4; i++) {
     const w = ud.wheels[i];
     const ws = v.wheels[i];
-    w.holder.rotation.y = w.front ? v.steer : 0;
+    w.holder.rotation.y = w.front ? steer : 0;
     w.wheel.userData.spin.rotation.x = (w.sign ?? 1) * ws.angle;
   }
   if (ud.tailMat) ud.tailMat.emissiveIntensity = v.brake > 0.05 ? 2.4 : 0.3;
