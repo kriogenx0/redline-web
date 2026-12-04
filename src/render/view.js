@@ -232,7 +232,7 @@ export class View {
     this.setTheme(theme);
     this.track = track;
     this.cars = entrants.map((e) => {
-      const g = createCar(e.vehicle.spec, e.color, this.quality, !e.isPlayer || this.quality === 'low', e.wheels);
+      const g = createCar(e.vehicle.spec, e.paint ?? e.color, this.quality, !e.isPlayer || this.quality === 'low', e.wheels);
       g.traverse((o) => {
         if (!o.isMesh) return;
         // on high every car casts a real shadow; lower levels keep it to the player's car

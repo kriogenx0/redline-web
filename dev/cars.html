@@ -26,7 +26,9 @@ sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -4,
 scene.add(sun, new THREE.HemisphereLight(0xffffff, 0x888888, 0.5));
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: 0xb8bcc0, roughness: 0.9 }));
 floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-const colr = '#' + (q.get('color') ?? car.color?.replace('#', '') ?? 'c22');
+const colr0 = '#' + (q.get('color') ?? car.color?.replace('#', '') ?? 'c22');
+// paint jobs: &paint=<finish>&livery=<id>&accent=<hex without #>
+const colr = q.get('paint') || q.get('livery') ? { color: colr0, finish: q.get('paint') ?? 'satin', livery: q.get('livery') ?? 'none', accent: '#' + (q.get('accent') ?? '0a0a0b') } : colr0;
 if (q.get('file')) MODELS[car.id] = { ...MODELS[car.id], file: q.get('file'), ...(q.has('yaw') ? { yaw: +q.get('yaw') } : {}) };
 const useModel = q.get('proc') ? false : await loadCarModel(car, '/');
 const g0 = useModel ? instantiate(car, colr, q.has('lod')) : buildCar(car, colr, 'high');
