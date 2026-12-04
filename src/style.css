@@ -214,3 +214,25 @@ body.touch-ui #panel { -webkit-overflow-scrolling: touch; overscroll-behavior: c
 body.touch-ui .results { font-size: 13px; }
 body.touch-ui .results td { padding: 3px 6px; }
 body.touch-ui .modal .actions button { min-height: 44px; padding: 10px 18px; }
+
+/* garage: a row of your cars, then tabs for each kind of change */
+.carstrip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+.carstrip .card { flex: 0 0 128px; padding: 8px 10px; }
+.carstrip .card.add { flex-basis: 96px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-style: dashed; }
+.carstrip .card.add b { font-size: 20px; line-height: 1; }
+.tabs { position: sticky; top: -18px; z-index: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 12px -4px 10px; padding: 6px 4px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.tabs button { padding: 9px 6px; font-weight: 600; font-size: 14px; white-space: nowrap; }
+.tabs button small { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--red); font-size: 11px; line-height: 18px; }
+.tabbody { min-height: 150px; }
+.tabbody .cats { margin-bottom: 4px; }
+@media (max-width: 700px) {
+  .carstrip .card { flex-basis: 120px; }
+  .carstrip .card b { font-size: 14px; }
+  .garage .stats { grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0; }
+  .garage .stat { padding: 6px 4px; }
+  .garage .stat b { font-size: 15px; }
+  .garage .stat small { font-size: 10px; }
+  .tabs { top: -14px; }
+  .tabs button { font-size: 13px; padding: 8px 2px; }
+  .tabs button small { min-width: 14px; padding: 0 3px; font-size: 9px; line-height: 14px; vertical-align: 2px; }
+}

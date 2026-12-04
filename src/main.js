@@ -80,9 +80,10 @@ class App {
   }
 
   showroom(spec, color, wheels) {
-    this.showroomArgs = [spec, color, wheels];
+    const room = this.screen === 'garage' ? 'garage' : 'studio';
+    this.showroomArgs = [spec, color, wheels, room];
     loadCarModel(spec.car);
-    this.view.showroom(spec, color, wheels);
+    this.view.showroom(spec, color, wheels, room);
   }
 
   updateMoney() {
@@ -190,6 +191,7 @@ class App {
   show_garage() {
     const entry = this.store.car;
     if (!entry) return this.go('dealer');
+    this.updateMoney();
     const car = carById(entry.carId);
     const spec = this.specFor(entry);
     this.showCar(entry);
@@ -197,34 +199,49 @@ class App {
     const cat = this.garageCat ?? 'engine';
     const P = PARTS[cat];
     const resale = Math.round(car.price * 0.6 + Object.entries(entry.parts).reduce((a, [k, l]) => a + partPrice(k, l) * 0.4, 0));
-    this.panel.innerHTML = `
-      <h1>Garage</h1>
-      <div class="grid">${g.map((e) => `<div class="card ${e.uid === entry.uid ? 'on' : ''}" data-uid="${e.uid}"><b>${carById(e.carId).model}</b><small>${carById(e.carId).make}</small></div>`).join('')}</div>
-      ${this.statsHtml(spec)}
-      <h2>Upgrades</h2>
-      <div class="levels">${Object.entries(PARTS).map(([k, p]) => `<button data-cat="${k}" class="${k === cat ? 'on' : ''}">${p.label}${entry.parts[k] ? ' ●' : ''}</button>`).join('')}</div>
+    const tab = this.garageTab ?? 'upgrades';
+    const tabs = [['upgrades', 'Upgrades'], ['tuning', 'Tuning'], ['paint', 'Paint'], ['wheels', 'Wheels']];
+    const installed = Object.values(entry.parts).filter(Boolean).length;
+    const body = {
+      upgrades: () => `
+      <div class="levels cats">${Object.entries(PARTS).map(([k, p]) => `<button data-cat="${k}" class="${k === cat ? 'on' : ''}">${p.label}${entry.parts[k] ? ' ●' : ''}</button>`).join('')}</div>
+      <h2>${P.label}</h2>
       <div class="levels">${P.levels
         .map((l, i) => {
           const owned = (entry.owned?.[cat] ?? [0]).includes(i);
-          const installed = (entry.parts[cat] ?? 0) === i;
-          return `<button data-level="${i}" class="${installed ? 'on' : ''}">${l.name}<small>${installed ? 'Installed' : owned ? 'Owned' : money(l.price)}</small></button>`;
+          const fitted = (entry.parts[cat] ?? 0) === i;
+          return `<button data-level="${i}" class="${fitted ? 'on' : ''}">${l.name}<small>${fitted ? 'Installed' : owned ? 'Owned' : money(l.price)}</small></button>`;
         })
-        .join('')}</div>
-      <h2>Tuning</h2>
+        .join('')}</div>`,
+      tuning: () => `
       <label class="field">Final drive <input type="range" min="0.8" max="1.25" step="0.01" value="${entry.tune.finalDrive}" data-tune="finalDrive"><span>${entry.tune.finalDrive.toFixed(2)}x</span></label>
       <label class="field">Brake bias (front) <input type="range" min="-0.15" max="0.15" step="0.01" value="${entry.tune.brakeBias}" data-tune="brakeBias"><span>${Math.round((0.64 + entry.tune.brakeBias) * 100)}%</span></label>
-      ${spec.downforce ? `<label class="field">Downforce <input type="range" min="0.3" max="1.5" step="0.05" value="${entry.tune.downforce}" data-tune="downforce"><span>${entry.tune.downforce.toFixed(2)}x</span></label>` : ''}
-      ${this.paintHtml(entry)}
-      <h2>Wheels</h2>
+      ${spec.downforce ? `<label class="field">Downforce <input type="range" min="0.3" max="1.5" step="0.05" value="${entry.tune.downforce}" data-tune="downforce"><span>${entry.tune.downforce.toFixed(2)}x</span></label>` : '<p class="sub">Fit an aero kit (Upgrades, Aero) to tune downforce.</p>'}`,
+      paint: () => this.paintHtml(entry).replace('<h2>Paint</h2>', ''),
+      wheels: () => `
       <div class="levels">${WHEELS.map((w) => {
         const on = (entry.wheels?.style ?? 'stock') === w.id;
         const owned = !w.price || (entry.ownedWheels ?? []).includes(w.id);
         return `<button data-wheel="${w.id}" class="${on ? 'on' : ''}">${w.name}<small>${on ? 'Fitted' : owned ? 'Owned' : money(w.price)}</small></button>`;
       }).join('')}</div>
-      ${(entry.wheels?.style ?? 'stock') === 'stock' ? '' : `<div class="swatches">${WHEEL_FINISHES.map((f) => `<span class="swatch rim ${f.id === entry.wheels.finish ? 'on' : ''}" style="background:${f.color}" title="${f.name}" data-finish="${f.id}"></span>`).join('')}</div>`}
-      <div class="actions"><button class="primary" data-go2="race">Race</button><button id="sell" ${g.length < 2 ? 'disabled' : ''}>Sell for ${money(resale)}</button></div>`;
+      ${(entry.wheels?.style ?? 'stock') === 'stock' ? '<p class="sub">Pick a set to choose its finish.</p>' : `<h2>Finish</h2><div class="swatches">${WHEEL_FINISHES.map((f) => `<span class="swatch rim ${f.id === entry.wheels.finish ? 'on' : ''}" style="background:${f.color}" title="${f.name}" data-finish="${f.id}"></span>`).join('')}</div>`}`,
+    };
+    this.panel.innerHTML = `<div class="garage">
+      <h1>Garage</h1>
+      <div class="carstrip">${g.map((e) => `<div class="card ${e.uid === entry.uid ? 'on' : ''}" data-uid="${e.uid}"><b>${carById(e.carId).model}</b><small>${carById(e.carId).make}</small></div>`).join('')}<div class="card add" data-go2="dealer"><b>+</b><small>Buy a car</small></div></div>
+      ${this.statsHtml(spec)}
+      <div class="tabs">${tabs.map(([k, label]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${label}${k === 'upgrades' && installed ? ` <small>${installed}</small>` : ''}</button>`).join('')}</div>
+      <div class="tabbody">${body[tab]()}</div>
+      <div class="actions"><button class="primary" data-go2="race">Race</button><button id="sell" ${g.length < 2 ? 'disabled' : ''}>Sell for ${money(resale)}</button></div></div>`;
+    this.panel.querySelectorAll('[data-tab]').forEach((el) =>
+      el.addEventListener('click', () => {
+        this.garageTab = el.dataset.tab;
+        this.paintDraft = null; // leaving the paint shop drops an unpaid preview
+        this.show_garage();
+      }),
+    );
     this.bindGo();
-    this.panel.querySelectorAll('.card').forEach((el) =>
+    this.panel.querySelectorAll('.card[data-uid]').forEach((el) =>
       el.addEventListener('click', () => {
         this.store.data.selected = el.dataset.uid;
         this.store.save();

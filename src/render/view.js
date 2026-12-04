@@ -8,6 +8,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildWorld, setTreeLights } from './world.js';
 import { createCar, updateCar } from './carMesh.js';
+import { buildGarageRoom } from './garageRoom.js';
 import { Skids, Smoke, FarShadows } from './effects.js';
 import { MotionBlurPass } from './motionBlur.js';
 
@@ -291,6 +292,8 @@ export class View {
   }
 
   clear() {
+    // the garage room is built once and kept between visits
+    this.garageRoom?.removeFromParent();
     if (this.world) {
       this.scene.remove(this.world);
       disposeTree(this.world);
@@ -453,13 +456,20 @@ export class View {
   }
 
   // Turntable view of a single car for the garage.
-  showroom(spec, color, wheels) {
+  // room: 'studio' (the dealer's plain floor) or 'garage' (your workshop, garageRoom.js)
+  showroom(spec, color, wheels, room = 'studio') {
     this.clear();
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.75, metalness: 0, envMapIntensity: 0.25 }));
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
     const g = new THREE.Group();
-    g.add(floor);
+    if (room === 'garage') {
+      this.garageRoom ??= buildGarageRoom(this.quality);
+      g.add(this.garageRoom);
+    } else {
+      const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.75, metalness: 0, envMapIntensity: 0.25 }));
+      floor.rotation.x = -Math.PI / 2;
+      floor.receiveShadow = true;
+      g.add(floor);
+    }
+    this.room = room;
     this.world = g;
     this.scene.add(g);
     this.setTheme('city');
