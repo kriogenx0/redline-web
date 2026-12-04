@@ -14,22 +14,68 @@ function surfaceMaterial(kind, quality = 'high') {
   const mat = new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap, roughness: 1, metalness: 0 });
   const ns = kind === 'asphalt' || kind === 'concrete' ? 0.6 : 0.9;
   mat.normalScale.set(ns, ns);
+  antiTile(mat, kind);
   texCache.set(key, mat);
   return mat;
 }
 
-// Mown grass beside the track: alternating light and dark stripes along it, about 2 m wide.
-function mownMaterial(base) {
-  const mat = base.clone();
+// How strongly each surface's brightness wanders over tens of meters.
+const PATCHINESS = { grass: 0.8, mud: 0.4, dirt: 0.4, sand: 0.32, snow: 0.14, gravel: 0.3, asphalt: 0.18, concrete: 0.2, prepped: 0.1 };
+
+// Breaks up the visible repeat of a tiled ground texture. Every few tiles the texture is
+// sampled at a different offset, blended smoothly across the seams (after Inigo Quilez's
+// "texture repetition" trick), and the color drifts lighter and darker in irregular patches
+// tens of meters across. Color, bumps and shine all use the same offsets, so they stay in step.
+function antiTile(mat, kind, extra = '') {
+  const amount = (PATCHINESS[kind] ?? 0.2).toFixed(3);
   mat.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace(
-      '#include <map_fragment>',
-      `#include <map_fragment>
-      diffuseColor.rgb *= 1.0 + 0.09 * smoothstep(-0.25, 0.25, sin(vMapUv.x * 6.2832));`,
-    );
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        'void main() {',
+        `float atHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float atNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(atHash(i), atHash(i + vec2(1.0, 0.0)), f.x), mix(atHash(i + vec2(0.0, 1.0)), atHash(i + vec2(1.0)), f.x), f.y);
+        }
+        vec4 atSample(sampler2D t, vec2 uv, vec2 a, vec2 b, float w) {
+          vec2 dx = dFdx(uv);
+          vec2 dy = dFdy(uv);
+          return mix(textureGrad(t, uv + a, dx, dy), textureGrad(t, uv + b, dx, dy), w);
+        }
+        void main() {`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `float atK = atNoise(vMapUv * 0.37) * 8.0;
+        float atI = floor(atK);
+        vec2 atA = sin(vec2(3.0, 7.0) * atI);
+        vec2 atB = sin(vec2(3.0, 7.0) * (atI + 1.0));
+        float atW = smoothstep(0.25, 0.75, fract(atK));
+        ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'atSample( map, vMapUv, atA, atB, atW )')}
+        // the same texture at a third the scale, mixed in, hides the tile grid up close
+        diffuseColor.rgb = mix(diffuseColor.rgb, atSample(map, vMapUv * 0.31 + 0.5, atB, atA, atW).rgb, 0.35);
+        float atM = (atNoise(vMapUv * 0.41 + 3.7) - 0.5) + 0.7 * (atNoise(vMapUv * 0.093 + 11.0) - 0.5);
+        diffuseColor.rgb *= 1.0 + ${amount} * atM;
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(1.2, 1.05, 0.7), ${amount} * smoothstep(0.4, 0.8, atNoise(vMapUv * 0.06 + 5.0)));
+        ${extra}`,
+      )
+      .replace('#include <roughnessmap_fragment>', THREE.ShaderChunk.roughnessmap_fragment.replace('texture2D( roughnessMap, vRoughnessMapUv )', 'atSample( roughnessMap, vRoughnessMapUv, atA, atB, atW )'))
+      .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replaceAll('texture2D( normalMap, vNormalMapUv )', 'atSample( normalMap, vNormalMapUv, atA, atB, atW )'));
   };
-  mat.customProgramCacheKey = () => 'mown';
+  mat.customProgramCacheKey = () => `antitile:${amount}:${extra}`;
   return mat;
+}
+
+// A copy of a surface material that keeps the anti-repeat shader (clones drop onBeforeCompile).
+function surfaceCopy(kind, quality, extra = '') {
+  return antiTile(surfaceMaterial(kind, quality).clone(), kind, extra);
+}
+
+// Mown grass beside the track: alternating light and dark stripes along it, about 2 m wide.
+function mownMaterial(kind, quality) {
+  return surfaceCopy(kind, quality, 'diffuseColor.rgb *= 1.0 + 0.09 * smoothstep(-0.25, 0.25, sin(vMapUv.x * 6.2832));');
 }
 
 // Gentle color drift over tens of meters (vertex colors), so the tiled texture doesn't repeat
@@ -140,7 +186,7 @@ export function buildWorld(track, venue, quality) {
   const cz = (b.minZ + b.maxZ) / 2;
   const span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) + 1200;
   const groundKind = theme === 'snow' ? 'snow' : theme === 'desert' ? 'sand' : track.runoff === 'mud' ? 'mud' : 'grass';
-  const groundMat = surfaceMaterial(groundKind, quality).clone();
+  const groundMat = surfaceCopy(groundKind, quality);
   groundMat.vertexColors = true;
   let minY = 0;
   if (track.kind !== 'arena') for (let i = 0; i < track.n; i++) minY = Math.min(minY, track.y[i]);
@@ -160,11 +206,10 @@ export function buildWorld(track, venue, quality) {
     return { root, theme };
   }
 
-  const roadMat = surfaceMaterial(track.surfaceName, quality).clone();
+  const roadMat = surfaceCopy(track.surfaceName, quality);
   roadMat.vertexColors = true;
   const runKind = track.runoff === 'concrete' ? 'concrete' : track.runoff;
-  const runBase = surfaceMaterial(runKind, quality);
-  const runMat = runKind === 'grass' && track.kind !== 'stage' ? mownMaterial(runBase) : runBase.clone();
+  const runMat = runKind === 'grass' && track.kind !== 'stage' ? mownMaterial(runKind, quality) : surfaceCopy(runKind, quality);
   runMat.vertexColors = true;
   // runoff (under the road so the road sits on top); one tile per 4 m each way
   const hw = (i) => track.halfW[i];
@@ -341,9 +386,69 @@ export function buildWorld(track, venue, quality) {
 
   // trees and stands
   if (quality !== 'low' || true) scatterTrees(root, track, theme, r, quality);
+  if (track.kind !== 'arena') scatterClutter(root, track, theme, r, quality);
   if (track.def.apron || venue?.type === 'drag') buildStands(root, track, r);
   if (theme === 'city') buildCity(root, track, r);
   return { root, theme };
+}
+
+// Bushes, tufts and rocks dotted over the open ground, so it reads as a real field rather than
+// one repeating texture.
+function scatterClutter(root, track, theme, r, quality) {
+  const count = quality === 'low' ? 1200 : quality === 'medium' ? 3000 : 5000;
+  const kinds = [];
+  const bush = new THREE.IcosahedronGeometry(0.7, 0);
+  bush.scale(1, 0.55, 1);
+  bush.translate(0, 0.15, 0);
+  const rock = new THREE.DodecahedronGeometry(0.45, 0);
+  rock.scale(1, 0.5, 0.8);
+  rock.translate(0, 0.05, 0);
+  const tuft = new THREE.ConeGeometry(0.35, 0.5, 5);
+  tuft.translate(0, 0.2, 0);
+  const plant = theme === 'desert' ? 0x6e6a3a : theme === 'snow' ? 0x3e5340 : 0x3d5e2a;
+  const stone = theme === 'snow' ? 0x8a8f96 : theme === 'desert' ? 0x9a7f5e : 0x7c7a72;
+  if (theme !== 'snow') kinds.push({ geo: bush, color: plant, share: theme === 'desert' ? 0.35 : 0.45, hue: 0.04 });
+  if (theme === 'green') kinds.push({ geo: tuft, color: 0x5d7a33, share: 0.35, hue: 0.05 });
+  kinds.push({ geo: rock, color: stone, share: theme === 'green' ? 0.2 : 0.65, hue: 0 });
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const sc = new THREE.Vector3();
+  const pos = new THREE.Vector3();
+  const color = new THREE.Color();
+  const hint = { i: -1 };
+  for (const k of kinds) {
+    const n = Math.round(count * k.share);
+    const mesh = new THREE.InstancedMesh(k.geo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true }), n);
+    mesh.castShadow = quality === 'high';
+    mesh.receiveShadow = true;
+    const base = new THREE.Color(k.color);
+    let placed = 0;
+    for (let tries = 0; tries < n * 4 && placed < n; tries++) {
+      // clustered: pick a clump center, then a few items around it
+      const i = Math.floor(r() * track.n);
+      const side = r() < 0.5 ? -1 : 1;
+      const d = track.wallAt(i) + 2 + Math.pow(r(), 2.2) * 120;
+      const clump = 1 + Math.floor(r() * 5);
+      for (let c = 0; c < clump && placed < n; c++) {
+        const x = track.x[i] + track.tz[i] * d * side + (r() - 0.5) * 8;
+        const z = track.z[i] - track.tx[i] * d * side + (r() - 0.5) * 8;
+        hint.i = -1;
+        const nq = track.nearest(x, z, hint);
+        if (Math.abs(nq.lat) < track.wallAt(nq.i) + 1.5) continue;
+        const s = 0.6 + r() * 1.4;
+        pos.set(x, track.y[nq.i] - 0.25, z);
+        q.setFromEuler(new THREE.Euler((r() - 0.5) * 0.3, r() * 6.28, (r() - 0.5) * 0.3));
+        sc.set(s * (0.8 + r() * 0.5), s * (0.7 + r() * 0.6), s * (0.8 + r() * 0.5));
+        m.compose(pos, q, sc);
+        mesh.setMatrixAt(placed, m);
+        color.copy(base).offsetHSL((r() - 0.5) * k.hue, (r() - 0.5) * 0.1, (r() - 0.5) * 0.08);
+        mesh.setColorAt(placed, color);
+        placed++;
+      }
+    }
+    mesh.count = placed;
+    root.add(mesh);
+  }
 }
 
 function scatterTrees(root, track, theme, r, quality) {
