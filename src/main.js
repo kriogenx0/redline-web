@@ -1,6 +1,6 @@
 import { View } from './render/view.js';
 import { Sound } from './audio/sound.js';
-import { Input } from './input.js';
+import { Input, askTiltPermission } from './input.js';
 import { Store } from './store.js';
 import { Hud, ord } from './ui/hud.js';
 import { CARS, carById, carName } from './data/cars.js';
@@ -40,8 +40,12 @@ class App {
     this.touchMode = coarse || 'ontouchstart' in window;
     if (this.touchMode) {
       document.body.classList.add('touch-ui');
-      this.input.attachTouch(document.body);
+      this.input.attachTouch(document.body, this.store.data.settings.steering);
     }
+    // phones: pause when the app is switched away or the screen locks
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.game && !this.game.paused && !this.game.done) this.pause();
+    });
     this.hud = new Hud($('#hud'));
     this.panel = $('#panel');
     this.screen = 'home';
@@ -379,6 +383,7 @@ class App {
       // a venue saved before the track list was trimmed may no longer be listed
       if (!venues.find((v) => v.id === r.venue[ev.id])) r.venue[ev.id] = venueId;
       this.sound.unlock();
+      if (this.touchMode) this.goLandscape();
       this.startRace(ev, this.venues.byId(r.venue[ev.id]));
     });
   }
@@ -389,6 +394,7 @@ class App {
     this.panel.innerHTML = `
       <h1>Settings</h1>
       <label class="field">Graphics <select id="gfx">${['low', 'medium', 'high'].map((q) => `<option value="${q}" ${q === this.view.quality ? 'selected' : ''}>${q[0].toUpperCase() + q.slice(1)}</option>`).join('')}</select></label>
+      ${this.touchMode ? `<label class="field">Steering <select id="steer">${[['drag', 'Drag thumb'], ['tilt', 'Tilt phone'], ['buttons', 'Arrow buttons']].map(([k, l]) => `<option value="${k}" ${k === (s.steering ?? 'drag') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
       <label class="field">Units <select id="units"><option value="mph" ${s.units === 'mph' ? 'selected' : ''}>mph</option><option value="kmh" ${s.units === 'kmh' ? 'selected' : ''}>km/h</option></select></label>
       <label class="field">Volume <input type="range" id="vol" min="0" max="1" step="0.05" value="${s.volume}"></label>
       <label class="field">Mute <input type="checkbox" id="mute" ${s.muted ? 'checked' : ''}></label>
@@ -400,12 +406,24 @@ class App {
       <h2>Money</h2>
       <label class="field">Sandbox (everything is free) <input type="checkbox" data-s="sandbox" ${s.sandbox ? 'checked' : ''}></label>
       <div class="actions"><button id="wipe">Start over</button></div>
+      ${this.touchMode ? '<p class="credit">Touch: steer with your left thumb (or tilt, or arrows), Gas and Brake on the right. Turn off Automatic gearbox to get + and − shift buttons. Holding the phone sideways works best.</p>' : ''}
       <p class="credit">Controls: arrows or WASD, Space handbrake, Q/E shift (manual), N or Shift nitrous, C camera, R back on track, Esc pause. Gamepads work too: right trigger gas, left trigger brake, A handbrake, B nitrous, bumpers shift, Y camera.</p>`;
     $('#gfx').addEventListener('change', (e) => {
       s.graphics = e.target.value;
       this.view.setQuality(s.graphics);
       this.store.save();
       this.show_settings();
+    });
+    $('#steer')?.addEventListener('change', async (e) => {
+      let mode = e.target.value;
+      if (mode === 'tilt' && !(await askTiltPermission())) {
+        this.toast('Tilt not allowed', 'Motion sensors are blocked in this browser', 2500);
+        mode = 'drag';
+        e.target.value = mode;
+      }
+      s.steering = mode;
+      this.input.setSteerMode(mode);
+      this.store.save();
     });
     $('#units').addEventListener('change', (e) => {
       s.units = e.target.value;
@@ -524,6 +542,19 @@ class App {
     document.body.classList.add('racing');
     this.hud.build(session, s.units);
     this.closeModal();
+    this.input.centerTilt();
+    this.view.resetScale();
+  }
+
+  // Phones: race full screen and sideways where the browser allows it (Android; iPhone Safari
+  // has no fullscreen API, so it shows the "turn your phone" hint instead).
+  goLandscape() {
+    const d = document.documentElement;
+    if (this.store.data.settings.steering === 'tilt') askTiltPermission();
+    if (document.fullscreenElement || !d.requestFullscreen) return;
+    d.requestFullscreen({ navigationUI: 'hide' })
+      .then(() => screen.orientation?.lock?.('landscape'))
+      .catch(() => {});
   }
 
   quitRace() {
@@ -551,7 +582,10 @@ class App {
     const g = this.game;
     if (!g || g.done) return;
     g.paused = !g.paused;
-    if (!g.paused) return this.closeModal();
+    if (!g.paused) {
+      this.input.centerTilt();
+      return this.closeModal();
+    }
     this.sound.silence();
     const m = this.modal(`<h2>Paused</h2><div class="actions"><button class="primary" data-a="resume">Resume</button><button data-a="restart">Restart</button><button data-a="quit">Quit</button></div>`);
     m.querySelector('[data-a=resume]').onclick = () => this.pause();
@@ -651,6 +685,7 @@ class App {
       p.vehicle.assists.autoShift = false;
       p.vehicle.shift(-1);
     }
+    document.body.classList.toggle('manual', !p.vehicle.assists.autoShift);
     const control = inp.read(dt);
     s.update(dt, control);
     // ghost recording (time trial): one sample every 0.1 s, per lap
@@ -665,6 +700,7 @@ class App {
     }
     s.events.length = 0;
     this.view.frame(dt, s);
+    if (this.touchMode) this.view.adaptScale(dt);
     this.sound.update(dt, s, this.view.camera);
     this.hud.update(s, g.ghostDelta);
     if (s.state === 'finished' && !g.done) {

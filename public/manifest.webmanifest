@@ -1,0 +1,10 @@
+{
+  "name": "Redline",
+  "short_name": "Redline",
+  "description": "An in-browser driving simulator with real tracks, tuning and many race types.",
+  "start_url": "./",
+  "display": "fullscreen",
+  "background_color": "#0f1114",
+  "theme_color": "#0f1114",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
