@@ -1,6 +1,7 @@
 // Builds the 3D scenery for a track: ground, road ribbon, kerbs, barriers, trees, stands.
 import * as THREE from 'three';
 import { rng, hashString } from '../sim/math.js';
+import { buildTrackside } from './trackside.js';
 
 const COLORS = {
   asphalt: '#3b3d42',
@@ -263,6 +264,7 @@ export function buildWorld(track, venue, quality) {
       root.add(mesh);
     }
   }
+  buildTrackside(root, track, quality, heightAtLat, track.def.apron ? 1.3 : 1.0);
   // start / finish
   const check = (() => {
     const c = document.createElement('canvas');

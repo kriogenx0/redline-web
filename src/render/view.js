@@ -8,6 +8,8 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildWorld, setTreeLights } from './world.js';
 import { createCar, updateCar } from './carMesh.js';
+import { Skids, Smoke } from './effects.js';
+import { MotionBlurPass } from './motionBlur.js';
 
 export const QUALITY = {
   low: { name: 'Low', pixels: 1, shadow: 1024, shadows: true, aa: false, ao: false },
@@ -84,6 +86,7 @@ export class View {
       this.composer.dispose();
       this.composer = null;
     }
+    this.blur = null;
     if (!on) return;
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(this.renderer, rt);
@@ -93,6 +96,9 @@ export class View {
     ao.updatePdMaterial({ lumaPhi: 4, depthPhi: 2, normalPhi: 3, radius: 10, rings: 3, samples: 24 });
     ao.blendIntensity = 0.8;
     this.composer.addPass(ao);
+    // motion blur reuses the depth the occlusion pass already drew
+    this.blur = new MotionBlurPass(ao.depthTexture);
+    this.composer.addPass(this.blur);
     this.composer.addPass(new OutputPass());
     this.ao = ao;
   }
@@ -157,6 +163,7 @@ export class View {
     this.hemi.groundColor.set(theme === 'snow' ? 0xd0d8e0 : theme === 'desert' ? 0x8a7350 : theme === 'city' ? 0x55565a : 0x4f5a3a);
     this.hemi.intensity = s.sky * FILL;
     this.scene.fog = new THREE.FogExp2(horizon, s.haze);
+    this.smoke.setLight(this.sun.color, s.sun, THREE.MathUtils.degToRad(s.elev), horizon, s.env * FILL);
   }
 
   // Average sky color a few degrees above the horizon, in linear light, for the haze.
@@ -270,14 +277,19 @@ export class View {
     for (const c of this.cars) {
       updateCar(c.group, c.entrant.vehicle);
       const v = c.entrant.vehicle;
+      const [vx, vz] = v.worldVelocity();
       // tire marks and smoke
       for (let i = 0; i < 4; i++) {
         const w = v.wheels[i];
-        const sliding = w.slip > (w.surface.loose ? 2.5 : 3.2) && v.speed > 2;
+        const thr = w.surface.loose ? 2.5 : 3.2;
+        const sliding = w.slip > thr && v.speed > 2;
+        const strength = Math.min(1, (w.slip - thr) / 8);
         const [wx, wz] = v.toWorld(i < 2 ? v.spec.a : -v.spec.b, (i % 2 === 0 ? 1 : -1) * v.spec.track * 0.5);
-        this.skids.add(c, i, wx, v.y + 0.12, wz, sliding, w.surface.loose);
-        if (sliding && Math.random() < dt * 30) this.smoke.emit(wx, v.y + 0.3, wz, w.surface.loose ? w.surface.kind : 'smoke', Math.min(1, w.slip / 10));
-        else if (w.surface.loose && v.speed > 8 && Math.random() < dt * 8) this.smoke.emit(wx, v.y + 0.2, wz, w.surface.kind, 0.4);
+        this.skids.add(c, i, wx, v.y + 0.12, wz, sliding, w.surface.loose, strength);
+        // puffs leave the tire with part of the car's speed, then hang in the air behind it
+        const kind = w.surface.loose ? w.surface.kind : 'smoke';
+        if (sliding && Math.random() < dt * (w.surface.loose ? 30 : 45)) this.smoke.emit(wx, v.y + 0.35, wz, kind, strength, vx * 0.35, vz * 0.35);
+        else if (w.surface.loose && v.speed > 8 && Math.random() < dt * 10) this.smoke.emit(wx, v.y + 0.3, wz, w.surface.kind, 0.3, vx * 0.3, vz * 0.3);
       }
       if (v.wrecked && Math.random() < dt * 6) this.smoke.emit(v.x, v.y + 1, v.z, 'wreck', 1);
     }
@@ -295,7 +307,13 @@ export class View {
     if (session?.mode === 'drag' && this.world) setTreeLights(this.world, session.tree.stage, session.tree.foul);
     this.smoke.update(dt);
     this.updateCamera(dt, session);
+    if (this.blur) {
+      this.blur.enabled = true;
+      this.blur.update(this.camera, dt, this.camMode !== this.blurMode);
+      this.blurMode = this.camMode;
+    }
     this.draw();
+    this.blur?.endFrame();
   }
 
   updateCamera(dt, session) {
@@ -426,6 +444,10 @@ export class View {
   }
 
   showroomFrame(dt) {
+    if (this.blur) {
+      this.blur.enabled = false;
+      this.blur.reset();
+    }
     this.orbit += dt * 0.25;
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
@@ -464,143 +486,4 @@ function disposeTree(o) {
   o.traverse((c) => {
     if (c.geometry) c.geometry.dispose();
   });
-}
-
-// Tire marks: a ring buffer of quads per wheel.
-class Skids {
-  constructor(scene) {
-    this.max = 4000;
-    const geo = new THREE.BufferGeometry();
-    this.pos = new Float32Array(this.max * 6 * 3);
-    this.col = new Float32Array(this.max * 6 * 4);
-    geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(this.col, 4));
-    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
-    this.mesh = new THREE.Mesh(geo, mat);
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 2;
-    scene.add(this.mesh);
-    this.head = 0;
-    this.last = new Map();
-  }
-  clear() {
-    this.pos.fill(0);
-    this.col.fill(0);
-    this.head = 0;
-    this.last.clear();
-    this.mesh.geometry.attributes.position.needsUpdate = true;
-    this.mesh.geometry.attributes.color.needsUpdate = true;
-  }
-  add(car, wheel, x, y, z, on, loose) {
-    const key = car.group.id * 4 + wheel;
-    const prev = this.last.get(key);
-    if (!on) {
-      this.last.delete(key);
-      return;
-    }
-    if (!prev) {
-      this.last.set(key, [x, y, z]);
-      return;
-    }
-    const dx = x - prev[0];
-    const dz = z - prev[2];
-    const d = Math.hypot(dx, dz);
-    if (d < 0.35) return;
-    const w = 0.13;
-    const nx = (-dz / d) * w;
-    const nz = (dx / d) * w;
-    const i = this.head;
-    this.head = (this.head + 1) % this.max;
-    const p = this.pos;
-    const o = i * 18;
-    const quad = [
-      [prev[0] + nx, prev[1], prev[2] + nz],
-      [prev[0] - nx, prev[1], prev[2] - nz],
-      [x + nx, y, z + nz],
-      [prev[0] - nx, prev[1], prev[2] - nz],
-      [x - nx, y, z - nz],
-      [x + nx, y, z + nz],
-    ];
-    quad.forEach((q, k) => p.set(q, o + k * 3));
-    const c = loose ? [0.25, 0.18, 0.1, 0.4] : [0.03, 0.03, 0.03, 0.55];
-    for (let k = 0; k < 6; k++) this.col.set(c, i * 24 + k * 4);
-    this.mesh.geometry.attributes.position.needsUpdate = true;
-    this.mesh.geometry.attributes.color.needsUpdate = true;
-    this.last.set(key, [x, y, z]);
-  }
-}
-
-// Tire smoke and dust as billboards.
-class Smoke {
-  constructor(scene) {
-    this.max = 500;
-    const geo = new THREE.BufferGeometry();
-    this.pos = new Float32Array(this.max * 3);
-    this.colors = new Float32Array(this.max * 4);
-    this.sizes = new Float32Array(this.max);
-    geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(this.colors, 4));
-    geo.setAttribute('size', new THREE.BufferAttribute(this.sizes, 1));
-    const tex = (() => {
-      const c = document.createElement('canvas');
-      c.width = c.height = 64;
-      const g = c.getContext('2d');
-      const grd = g.createRadialGradient(32, 32, 2, 32, 32, 32);
-      grd.addColorStop(0, 'rgba(255,255,255,1)');
-      grd.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = grd;
-      g.fillRect(0, 0, 64, 64);
-      return new THREE.CanvasTexture(c);
-    })();
-    const mat = new THREE.ShaderMaterial({
-      uniforms: { map: { value: tex }, scale: { value: 600 } },
-      vertexShader: `attribute float size; attribute vec4 color; varying vec4 vColor;
-        uniform float scale;
-        void main(){ vColor=color; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_PointSize=size*scale/-mv.z; gl_Position=projectionMatrix*mv; }`,
-      fragmentShader: `uniform sampler2D map; varying vec4 vColor;
-        void main(){ vec4 t=texture2D(map, gl_PointCoord); gl_FragColor=vec4(vColor.rgb, vColor.a*t.a); }`,
-      transparent: true,
-      depthWrite: false,
-    });
-    this.points = new THREE.Points(geo, mat);
-    this.points.frustumCulled = false;
-    scene.add(this.points);
-    this.parts = [];
-  }
-  clear() {
-    this.parts = [];
-  }
-  emit(x, y, z, kind, strength) {
-    if (this.parts.length >= this.max) this.parts.shift();
-    const col =
-      kind === 'smoke' ? [0.85, 0.85, 0.85] : kind === 'snow' ? [0.95, 0.97, 1] : kind === 'sand' ? [0.8, 0.7, 0.5] : kind === 'grass' ? [0.45, 0.4, 0.28] : kind === 'wreck' ? [0.15, 0.15, 0.15] : [0.55, 0.45, 0.33];
-    this.parts.push({ x, y, z, vx: (Math.random() - 0.5) * 1.5, vy: 0.8 + Math.random(), vz: (Math.random() - 0.5) * 1.5, life: 0, max: 1.6 + Math.random(), size: 1 + strength, col, a: 0.35 + strength * 0.3 });
-  }
-  update(dt) {
-    const n = this.parts.length;
-    for (let i = 0; i < this.max; i++) {
-      if (i >= n) {
-        this.colors[i * 4 + 3] = 0;
-        this.sizes[i] = 0;
-        continue;
-      }
-      const p = this.parts[i];
-      p.life += dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
-      p.vy *= 1 - dt * 0.6;
-      const t = p.life / p.max;
-      this.pos[i * 3] = p.x;
-      this.pos[i * 3 + 1] = p.y;
-      this.pos[i * 3 + 2] = p.z;
-      this.colors.set([...p.col, Math.max(0, p.a * (1 - t))], i * 4);
-      this.sizes[i] = p.size * (1 + t * 3);
-    }
-    this.parts = this.parts.filter((p) => p.life < p.max);
-    const g = this.points.geometry;
-    g.attributes.position.needsUpdate = true;
-    g.attributes.color.needsUpdate = true;
-    g.attributes.size.needsUpdate = true;
-  }
 }
