@@ -251,12 +251,10 @@ export function buildAftermarket(styleId, finishId, R, tw, rimR, quality = 'high
 export function fitWheels(group, wheels, quality = 'high') {
   if (!wheels || !wheels.style || wheels.style === 'stock') return group;
   const ud = group.userData;
+  if (!ud.wheels.every((w) => w.dims)) return group;
   for (const w of ud.wheels) {
-    const dims = w.dims;
-    if (!dims) return group;
-  }
-  for (const w of ud.wheels) {
-    const { R, tw, rimR, dx = 0 } = w.dims;
+    // detailed models carry a size measured to clear their fenders (render/wheelFit.js)
+    const { R, tw, rimR, dx = 0 } = w.fitDims ?? w.dims;
     const spin = w.wheel.userData.spin;
     w.wheel.traverse((o) => { if (o.isMesh) o.visible = false; });
     const { spin: s, fixed } = buildAftermarket(wheels.style, wheels.finish, R, tw, rimR, quality);
@@ -270,5 +268,6 @@ export function fitWheels(group, wheels, quality = 'high') {
     w.wheel.add(fixed);
   }
   ud.wheelSet = wheels.style;
+  if (ud.fit) ud.limits = ud.fit.after;
   return group;
 }

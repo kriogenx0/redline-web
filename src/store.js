@@ -2,6 +2,7 @@
 import { stockParts } from './data/parts.js';
 import { defaultTune } from './sim/spec.js';
 import { carById, RETIRED } from './data/cars.js';
+import { normalizePaint } from './data/paint.js';
 
 const KEY = 'redline.v2';
 
@@ -12,7 +13,7 @@ export function newProfile() {
     selected: null,
     records: {},
     ghosts: {},
-    settings: { graphics: null, units: 'mph', volume: 0.8, muted: false, autoShift: true, abs: true, tcs: true, stability: true, sandbox: false },
+    settings: { graphics: null, units: 'mph', volume: 0.8, muted: false, autoShift: true, abs: true, tcs: true, stability: true, sandbox: false, steering: 'drag' },
     race: { event: 'circuit', venue: {}, laps: {}, opponents: {}, difficulty: 'medium', dragDistance: 402.3 },
     stats: { races: 0, wins: 0, earned: 0 },
   };
@@ -37,6 +38,11 @@ export class Store {
           data.garage = data.garage.filter((e) => carById(e.carId));
           if (!data.garage.some((e) => e.uid === data.selected)) data.selected = data.garage[0]?.uid ?? null;
           data.refunded = gone.length;
+        }
+        // older saves only had a colour: give each car a full paint job
+        for (const e of data.garage ?? []) {
+          e.paint = normalizePaint(e.paint ?? e.color, carById(e.carId).color);
+          e.color = e.paint.color;
         }
         return data;
       }
@@ -80,7 +86,7 @@ export class Store {
   buy(car, color) {
     if (!this.canAfford(car.price)) return null;
     this.spend(car.price);
-    const entry = { uid: `${car.id}-${Date.now().toString(36)}`, carId: car.id, parts: stockParts(), tune: defaultTune(), color: color ?? car.color, bought: Date.now() };
+    const entry = { uid: `${car.id}-${Date.now().toString(36)}`, carId: car.id, parts: stockParts(), tune: defaultTune(), color: color ?? car.color, paint: normalizePaint(color ?? car.color), bought: Date.now() };
     this.data.garage.push(entry);
     this.data.selected = entry.uid;
     this.save();

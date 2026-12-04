@@ -89,13 +89,16 @@ export class Input {
       edge(8, 'reset');
     }
     const t = this.touch;
-    if (t.active && (t.steer || t.throttle || t.brake || t.handbrake || t.nitrous)) {
-      steerIn = t.steer;
+    if (t.active && (t.digital || t.steer || t.throttle || t.brake || t.handbrake || t.nitrous)) {
+      if (t.digital) steerIn = t.digital;
+      else {
+        steerIn = t.steer;
+        analog = true;
+      }
       thr = Math.max(thr, t.throttle);
       brk = Math.max(brk, t.brake);
       hb = Math.max(hb, t.handbrake);
       nos = nos || t.nitrous;
-      analog = true;
     }
     // smooth digital steering: faster return to center
     if (analog) this.steer = steerIn;
@@ -109,22 +112,30 @@ export class Input {
     return { steer: this.steer, throttle: this.throttle, brake: this.brake, handbrake: hb, nitrous: nos, counterHelp: analog ? 0.6 : 1 };
   }
 
-  // On-screen controls for touch devices: drag anywhere on the left half to steer,
-  // pedals and buttons on the right.
-  attachTouch(root, actions = {}) {
+  // On-screen controls for touch devices. Steering is one of three modes:
+  //   drag    - put a thumb down anywhere on the left half and slide it
+  //   tilt    - turn the phone like a steering wheel
+  //   buttons - left and right arrows
+  // Pedals and buttons sit on the right; shift buttons show with a manual gearbox.
+  attachTouch(root, mode = 'drag') {
     const el = document.createElement('div');
     el.className = 'touch';
     el.innerHTML = `
       <div class="steer-zone"><div class="wheel"><i></i></div><span>Drag to steer</span></div>
+      <div class="steer-btns"><button data-s="1" aria-label="Steer left">&#9664;</button><button data-s="-1" aria-label="Steer right">&#9654;</button></div>
+      <div class="tilt-note">Tilt to steer</div>
       <div class="pedals">
         <button data-k="h" class="small">Hand<br>brake</button>
         <button data-k="n" class="small nos">NOS</button>
         <button data-k="b" class="brake">Brake</button>
         <button data-k="g" class="gas">Gas</button>
+        <button data-a="shiftUp" class="shift up" aria-label="Shift up">+</button>
+        <button data-a="shiftDown" class="shift dn" aria-label="Shift down">&minus;</button>
       </div>
       <div class="tbar"><button data-a="pause" aria-label="Pause">II</button><button data-a="camera" aria-label="Camera">Cam</button><button data-a="reset" aria-label="Back on track">Reset</button></div>`;
     root.appendChild(el);
     this.touch.active = true;
+    this.touchEl = el;
     const state = { g: false, b: false, h: false, n: false };
     const sync = () => {
       this.touch.throttle = state.g ? 1 : 0;
@@ -132,26 +143,45 @@ export class Input {
       this.touch.handbrake = state.h ? 1 : 0;
       this.touch.nitrous = state.n;
     };
-    el.querySelectorAll('.pedals button').forEach((b) => {
-      const k = b.dataset.k;
+    // hold buttons: down while any finger is on them
+    const hold = (b, on) => {
       const set = (v) => (e) => {
         e.preventDefault();
-        state[k] = v;
         b.classList.toggle('down', v);
-        sync();
+        on(v);
       };
       b.addEventListener('touchstart', set(true), { passive: false });
       b.addEventListener('touchend', set(false), { passive: false });
       b.addEventListener('touchcancel', set(false), { passive: false });
-    });
-    el.querySelectorAll('.tbar button').forEach((b) => {
+    };
+    el.querySelectorAll('.pedals button[data-k]').forEach((b) =>
+      hold(b, (v) => {
+        state[b.dataset.k] = v;
+        sync();
+        if (v) navigator.vibrate?.(8);
+      }),
+    );
+    // tap buttons: fire once
+    el.querySelectorAll('button[data-a]').forEach((b) => {
       b.addEventListener('touchstart', (e) => {
         e.preventDefault();
-        this.padHit = this.padHit ?? {};
         this.touchHit = b.dataset.a;
+        b.classList.add('down');
+        navigator.vibrate?.(6);
       }, { passive: false });
+      const up = () => b.classList.remove('down');
+      b.addEventListener('touchend', up);
+      b.addEventListener('touchcancel', up);
     });
-    // analog steering: horizontal distance from where the finger landed
+    // arrow buttons: digital steering, smoothed in read()
+    const arrows = { 1: false, '-1': false };
+    el.querySelectorAll('.steer-btns button').forEach((b) =>
+      hold(b, (v) => {
+        arrows[b.dataset.s] = v;
+        this.touch.digital = (arrows[1] ? 1 : 0) - (arrows[-1] ? 1 : 0);
+      }),
+    );
+    // drag steering: horizontal distance from where the finger landed
     const zone = el.querySelector('.steer-zone');
     const wheel = zone.querySelector('.wheel');
     let id = null;
@@ -168,8 +198,9 @@ export class Input {
       const t = e.changedTouches[0];
       id = t.identifier;
       x0 = t.clientX;
-      wheel.style.left = `${t.clientX - zone.getBoundingClientRect().left}px`;
-      wheel.style.top = `${t.clientY - zone.getBoundingClientRect().top}px`;
+      const r = zone.getBoundingClientRect();
+      wheel.style.left = `${t.clientX - r.left}px`;
+      wheel.style.top = `${t.clientY - r.top}px`;
       zone.classList.add('active');
       move(t);
     }, { passive: false });
@@ -189,7 +220,43 @@ export class Input {
     };
     zone.addEventListener('touchend', end);
     zone.addEventListener('touchcancel', end);
-    this.touchEl = el;
+    // tilt steering: the phone's roll in the current screen orientation
+    window.addEventListener('deviceorientation', (e) => {
+      if (this.steerMode !== 'tilt' || e.beta == null) return;
+      const a = screen.orientation?.angle ?? window.orientation ?? 0;
+      const roll = a === 90 ? e.beta : a === 270 || a === -90 ? -e.beta : a === 180 ? -e.gamma : e.gamma;
+      this.tiltRaw = roll;
+      if (this.tiltZero == null) this.tiltZero = 0;
+      const d = roll - this.tiltZero;
+      const dead = 2;
+      const v = Math.max(-1, Math.min(1, (Math.abs(d) < dead ? 0 : d - Math.sign(d) * dead) / 28));
+      this.touch.steer = -Math.sign(v) * Math.pow(Math.abs(v), 1.2);
+    });
+    this.setSteerMode(mode);
     return el;
+  }
+
+  setSteerMode(mode) {
+    this.steerMode = ['drag', 'tilt', 'buttons'].includes(mode) ? mode : 'drag';
+    this.touch.steer = 0;
+    this.touch.digital = 0;
+    if (this.touchEl) this.touchEl.dataset.steer = this.steerMode;
+  }
+
+  // treat the way the phone is held now as straight ahead
+  centerTilt() {
+    this.tiltZero = this.tiltRaw ?? 0;
+  }
+}
+
+// iOS asks before a page can read the motion sensors; this has to run from a tap.
+export async function askTiltPermission() {
+  const D = window.DeviceOrientationEvent;
+  if (!D) return false;
+  if (typeof D.requestPermission !== 'function') return true;
+  try {
+    return (await D.requestPermission()) === 'granted';
+  } catch {
+    return false;
   }
 }

@@ -69,7 +69,7 @@ export class View {
   setQuality(q) {
     this.quality = QUALITY[q] ? q : 'high';
     const Q = QUALITY[this.quality];
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Q.pixels));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Q.pixels) * (this.scale ?? 1));
     this.sun.shadow.mapSize.set(Q.shadow, Q.shadow);
     if (this.sun.shadow.map) {
       this.sun.shadow.map.dispose();
@@ -101,6 +101,35 @@ export class View {
     this.composer.addPass(this.blur);
     this.composer.addPass(new OutputPass());
     this.ao = ao;
+  }
+
+  // Phones: drop the render resolution while frames run slow (hot or older phones), and
+  // creep back up when there is headroom. Measured with the real clock, since dt is capped.
+  resetScale() {
+    this.frameMs = 16;
+    this.scaleClock = 0;
+    this.lastFrameAt = 0;
+    if ((this.scale ?? 1) !== 1) this.applyScale(1);
+  }
+
+  applyScale(v) {
+    this.scale = v;
+    const Q = QUALITY[this.quality];
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Q.pixels) * v);
+    this.resize();
+  }
+
+  adaptScale() {
+    const now = performance.now();
+    const ms = this.lastFrameAt ? Math.min(200, now - this.lastFrameAt) : 16;
+    this.lastFrameAt = now;
+    this.frameMs = this.frameMs * 0.95 + ms * 0.05;
+    this.scaleClock += ms;
+    if (this.scaleClock < 1500) return;
+    this.scaleClock = 0;
+    const s = this.scale ?? 1;
+    if (this.frameMs > 26 && s > 0.55) this.applyScale(Math.max(0.55, s - 0.1));
+    else if (this.frameMs < 18 && s < 1) this.applyScale(Math.min(1, s + 0.05));
   }
 
   draw() {
@@ -210,7 +239,7 @@ export class View {
     this.setTheme(theme);
     this.track = track;
     this.cars = entrants.map((e) => {
-      const g = createCar(e.vehicle.spec, e.color, this.quality, !e.isPlayer || this.quality === 'low', e.wheels);
+      const g = createCar(e.vehicle.spec, e.paint ?? e.color, this.quality, !e.isPlayer || this.quality === 'low', e.wheels);
       g.traverse((o) => {
         if (!o.isMesh) return;
         // on high every car casts a real shadow; lower levels keep it to the player's car

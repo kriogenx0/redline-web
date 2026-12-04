@@ -1,6 +1,6 @@
 import { View } from './render/view.js';
 import { Sound } from './audio/sound.js';
-import { Input } from './input.js';
+import { Input, askTiltPermission } from './input.js';
 import { Store } from './store.js';
 import { Hud, ord } from './ui/hud.js';
 import { CARS, carById, carName } from './data/cars.js';
@@ -10,6 +10,7 @@ import { loadVenues } from './data/venues.js';
 import { hasModel, loadCarModel, modelReady, onModelReady } from './render/gltfCar.js';
 import { modelFor } from './data/carModels.js';
 import { WHEELS, WHEEL_FINISHES, randomWheels } from './data/wheels.js';
+import { PAINT_COLORS, PAINT_FINISHES, LIVERIES, ACCENTS, normalizePaint, paintCost, randomPaint } from './data/paint.js';
 import { buildSpec, peakPower, performancePoints } from './sim/spec.js';
 import { Vehicle } from './sim/vehicle.js';
 import { Track, Arena } from './sim/track.js';
@@ -25,7 +26,6 @@ function modelCredit(car) {
 
 const $ = (s, r = document) => r.querySelector(s);
 const money = (v) => '$' + Math.round(v).toLocaleString();
-const COLORS = ['#c0141c', '#e2621b', '#f3c623', '#2f8f4e', '#2a4a8b', '#5aa9ff', '#1c1c20', '#d9dde2', '#8a8f99', '#6a2c91'];
 const NAMES = ['A. Reyes', 'J. Park', 'M. Rossi', 'K. Okafor', 'S. Novak', 'L. Chen', 'T. Brooks', 'D. Silva', 'R. Haddad', 'E. Larsen', 'P. Moreau', 'N. Sato', 'C. Walsh', 'H. Ibrahim', 'V. Petrov'];
 
 class App {
@@ -40,8 +40,12 @@ class App {
     this.touchMode = coarse || 'ontouchstart' in window;
     if (this.touchMode) {
       document.body.classList.add('touch-ui');
-      this.input.attachTouch(document.body);
+      this.input.attachTouch(document.body, this.store.data.settings.steering);
     }
+    // phones: pause when the app is switched away or the screen locks
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.game && !this.game.paused && !this.game.done) this.pause();
+    });
     this.hud = new Hud($('#hud'));
     this.panel = $('#panel');
     this.screen = 'home';
@@ -87,6 +91,7 @@ class App {
 
   go(screen) {
     if (this.game) this.quitRace();
+    this.paintDraft = null;
     this.screen = screen;
     document.querySelectorAll('#bar nav button').forEach((b) => b.classList.toggle('on', b.dataset.go === screen));
     this.panel.hidden = false;
@@ -98,7 +103,7 @@ class App {
   showCar(entry, carOverride) {
     const car = carOverride ?? carById(entry.carId);
     const spec = buildSpec(car, entry?.parts ?? {}, entry?.tune);
-    this.showroom(spec, entry?.color ?? car.color, entry?.wheels);
+    this.showroom(spec, carOverride ? car.color : this.paintDraftFor(entry) ?? entry?.paint ?? entry?.color ?? car.color, entry?.wheels);
     this.showroomOn = true;
   }
 
@@ -157,7 +162,7 @@ class App {
       <h2>${carName(car)}</h2>
       ${this.statsHtml(spec)}
       <p class="sub">${car.cyl}-cylinder ${car.aspiration === 'turbo' ? 'turbo' : 'naturally aspirated'}, ${car.gears.length}-speed ${car.transmission}, ${car.drive}.</p>
-      <div class="swatches">${COLORS.map((c) => `<span class="swatch ${c === this.dealerColor ? 'on' : ''}" style="background:${c}" data-c="${c}"></span>`).join('')}</div>
+      <div class="swatches">${PAINT_COLORS.map((c) => `<span class="swatch ${c === this.dealerColor ? 'on' : ''}" style="background:${c}" data-c="${c}"></span>`).join('')}</div>
       <div class="actions"><button class="primary" id="buy" ${this.store.canAfford(car.price) ? '' : 'disabled'}>Buy for ${money(car.price)}</button></div>
       ${modelCredit(car)}`;
     this.panel.querySelectorAll('.card').forEach((el) =>
@@ -209,8 +214,7 @@ class App {
       <label class="field">Final drive <input type="range" min="0.8" max="1.25" step="0.01" value="${entry.tune.finalDrive}" data-tune="finalDrive"><span>${entry.tune.finalDrive.toFixed(2)}x</span></label>
       <label class="field">Brake bias (front) <input type="range" min="-0.15" max="0.15" step="0.01" value="${entry.tune.brakeBias}" data-tune="brakeBias"><span>${Math.round((0.64 + entry.tune.brakeBias) * 100)}%</span></label>
       ${spec.downforce ? `<label class="field">Downforce <input type="range" min="0.3" max="1.5" step="0.05" value="${entry.tune.downforce}" data-tune="downforce"><span>${entry.tune.downforce.toFixed(2)}x</span></label>` : ''}
-      <h2>Paint</h2>
-      <div class="swatches">${COLORS.map((c) => `<span class="swatch ${c === entry.color ? 'on' : ''}" style="background:${c}" data-c="${c}"></span>`).join('')}</div>
+      ${this.paintHtml(entry)}
       <h2>Wheels</h2>
       <div class="levels">${WHEELS.map((w) => {
         const on = (entry.wheels?.style ?? 'stock') === w.id;
@@ -280,16 +284,63 @@ class App {
         this.show_garage();
       }),
     );
-    this.panel.querySelectorAll('.swatch[data-c]').forEach((el) =>
-      el.addEventListener('click', () => {
-        entry.color = el.dataset.c;
-        this.store.save();
-        this.show_garage();
-      }),
-    );
+    this.bindPaint(entry);
     $('#sell').addEventListener('click', () => {
       if (!confirmInline(this, `Sell ${car.model}?`)) return;
       this.store.sell(entry.uid, resale);
+      this.show_garage();
+    });
+  }
+
+  // ---------- paint shop ----------
+  // The garage previews a paint job on the car and charges for it on Apply; the draft is
+  // dropped when another car is picked or the garage is left.
+  paintDraftFor(entry) {
+    const d = this.paintDraft;
+    return d && entry && d.uid === entry.uid && this.screen === 'garage' ? d.paint : null;
+  }
+
+  paintHtml(entry) {
+    const cur = entry.paint;
+    if (this.paintDraft?.uid !== entry.uid) this.paintDraft = { uid: entry.uid, paint: { ...cur } };
+    const p = this.paintDraft.paint;
+    const cost = paintCost(cur, p);
+    const sandbox = this.store.data.settings.sandbox;
+    const sw = (list, val, attr) => list.map((c) => `<span class="swatch ${c.toLowerCase() === val.toLowerCase() ? 'on' : ''}" style="background:${c}" ${attr}="${c}"></span>`).join('');
+    const custom = (val, attr, list) => `<label class="swatch custom ${list.some((c) => c.toLowerCase() === val.toLowerCase()) ? '' : 'on'}" title="Custom colour" style="background:${list.some((c) => c.toLowerCase() === val.toLowerCase()) ? '' : val}"><input type="color" value="${val}" ${attr}></label>`;
+    return `
+      <h2>Paint</h2>
+      <div class="swatches">${sw(PAINT_COLORS, p.color, 'data-pc')}${custom(p.color, 'data-pc-custom', PAINT_COLORS)}</div>
+      <div class="levels">${PAINT_FINISHES.map((f) => `<button data-pfinish="${f.id}" class="${f.id === p.finish ? 'on' : ''}">${f.name}<small>${f.price ? money(f.price) : 'Free'}</small></button>`).join('')}</div>
+      <div class="levels">${LIVERIES.map((l) => `<button data-plivery="${l.id}" class="${l.id === p.livery ? 'on' : ''}">${l.name}<small>${l.price ? money(l.price) : 'None'}</small></button>`).join('')}</div>
+      ${p.livery === 'none' ? '' : `<p class="sub">Stripe colour</p><div class="swatches">${sw(ACCENTS, p.accent, 'data-pa')}${custom(p.accent, 'data-pa-custom', ACCENTS)}</div>`}
+      <div class="actions"><button class="primary" id="paintApply" ${cost && (sandbox || this.store.canAfford(cost)) ? '' : 'disabled'}>${cost ? `Paint it for ${sandbox ? 'free' : money(cost)}` : 'Current paint'}</button>${cost ? '<button id="paintReset">Undo</button>' : ''}</div>`;
+  }
+
+  bindPaint(entry) {
+    const set = (patch) => {
+      this.paintDraft.paint = { ...this.paintDraft.paint, ...patch };
+      this.show_garage();
+    };
+    const on = (sel, ev, fn) => this.panel.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, () => fn(el)));
+    on('[data-pc]', 'click', (el) => set({ color: el.dataset.pc }));
+    on('[data-pa]', 'click', (el) => set({ accent: el.dataset.pa }));
+    on('[data-pc-custom]', 'change', (el) => set({ color: el.value }));
+    on('[data-pa-custom]', 'change', (el) => set({ accent: el.value }));
+    on('[data-pfinish]', 'click', (el) => set({ finish: el.dataset.pfinish }));
+    on('[data-plivery]', 'click', (el) => set({ livery: el.dataset.plivery }));
+    $('#paintReset')?.addEventListener('click', () => set({ ...entry.paint }));
+    $('#paintApply')?.addEventListener('click', () => {
+      const p = normalizePaint(this.paintDraft.paint);
+      const cost = paintCost(entry.paint, p);
+      if (!cost) return;
+      if (!this.store.canAfford(cost)) return this.toast('Not enough money', money(cost));
+      this.store.spend(cost);
+      entry.paint = p;
+      entry.color = p.color;
+      this.store.save();
+      this.updateMoney();
+      this.toast('Painted', `${carById(entry.carId).model}`);
       this.show_garage();
     });
   }
@@ -379,6 +430,7 @@ class App {
       // a venue saved before the track list was trimmed may no longer be listed
       if (!venues.find((v) => v.id === r.venue[ev.id])) r.venue[ev.id] = venueId;
       this.sound.unlock();
+      if (this.touchMode) this.goLandscape();
       this.startRace(ev, this.venues.byId(r.venue[ev.id]));
     });
   }
@@ -389,6 +441,7 @@ class App {
     this.panel.innerHTML = `
       <h1>Settings</h1>
       <label class="field">Graphics <select id="gfx">${['low', 'medium', 'high'].map((q) => `<option value="${q}" ${q === this.view.quality ? 'selected' : ''}>${q[0].toUpperCase() + q.slice(1)}</option>`).join('')}</select></label>
+      ${this.touchMode ? `<label class="field">Steering <select id="steer">${[['drag', 'Drag thumb'], ['tilt', 'Tilt phone'], ['buttons', 'Arrow buttons']].map(([k, l]) => `<option value="${k}" ${k === (s.steering ?? 'drag') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
       <label class="field">Units <select id="units"><option value="mph" ${s.units === 'mph' ? 'selected' : ''}>mph</option><option value="kmh" ${s.units === 'kmh' ? 'selected' : ''}>km/h</option></select></label>
       <label class="field">Volume <input type="range" id="vol" min="0" max="1" step="0.05" value="${s.volume}"></label>
       <label class="field">Mute <input type="checkbox" id="mute" ${s.muted ? 'checked' : ''}></label>
@@ -400,12 +453,24 @@ class App {
       <h2>Money</h2>
       <label class="field">Sandbox (everything is free) <input type="checkbox" data-s="sandbox" ${s.sandbox ? 'checked' : ''}></label>
       <div class="actions"><button id="wipe">Start over</button></div>
+      ${this.touchMode ? '<p class="credit">Touch: steer with your left thumb (or tilt, or arrows), Gas and Brake on the right. Turn off Automatic gearbox to get + and − shift buttons. Holding the phone sideways works best.</p>' : ''}
       <p class="credit">Controls: arrows or WASD, Space handbrake, Q/E shift (manual), N or Shift nitrous, C camera, R back on track, Esc pause. Gamepads work too: right trigger gas, left trigger brake, A handbrake, B nitrous, bumpers shift, Y camera.</p>`;
     $('#gfx').addEventListener('change', (e) => {
       s.graphics = e.target.value;
       this.view.setQuality(s.graphics);
       this.store.save();
       this.show_settings();
+    });
+    $('#steer')?.addEventListener('change', async (e) => {
+      let mode = e.target.value;
+      if (mode === 'tilt' && !(await askTiltPermission())) {
+        this.toast('Tilt not allowed', 'Motion sensors are blocked in this browser', 2500);
+        mode = 'drag';
+        e.target.value = mode;
+      }
+      s.steering = mode;
+      this.input.setSteerMode(mode);
+      this.store.save();
     });
     $('#units').addEventListener('change', (e) => {
       s.units = e.target.value;
@@ -464,7 +529,7 @@ class App {
         parts.tires = ev.id === 'offroad' ? 6 : 5;
         spec = buildSpec(car, parts);
       }
-      out.push({ car, parts, spec, color: COLORS[Math.floor(r() * COLORS.length)], wheels: randomWheels(r), name: NAMES[(i + Math.floor(r() * 50)) % NAMES.length] });
+      out.push({ car, parts, spec, paint: randomPaint(r), wheels: randomWheels(r), name: NAMES[(i + Math.floor(r() * 50)) % NAMES.length] });
     }
     return out;
   }
@@ -494,14 +559,14 @@ class App {
     const def = venue.def();
     const track = def.kind === 'arena' ? new Arena({ ...def, id: venue.id, name: venue.name }) : new Track({ ...def, id: venue.id, name: venue.name });
     const spec = this.specFor(entry);
-    const player = new Entrant({ vehicle: new Vehicle(spec), name: 'You', isPlayer: true, color: entry.color, wheels: entry.wheels });
+    const player = new Entrant({ vehicle: new Vehicle(spec), name: 'You', isPlayer: true, color: entry.paint.color, paint: entry.paint, wheels: entry.wheels });
     Object.assign(player.vehicle.assists, { abs: s.abs, tcs: s.tcs, stability: s.stability, autoShift: s.autoShift });
     let n = 0;
     if (ev.mode === 'race' || ev.mode === 'derby') n = r.opponents[ev.id] ?? ev.opponents;
     if (ev.mode === 'drag') n = 1;
     const diff = DIFFICULTY[r.difficulty] ?? DIFFICULTY.medium;
     const rivals = this.pickRivals(n, spec, ev, Date.now() & 0xffff).map(
-      (x) => new Entrant({ vehicle: new Vehicle(x.spec), name: x.name, color: x.color, wheels: x.wheels, skill: diff.pace + (Math.random() - 0.5) * 0.04 }),
+      (x) => new Entrant({ vehicle: new Vehicle(x.spec), name: x.name, color: x.paint.color, paint: x.paint, wheels: x.wheels, skill: diff.pace + (Math.random() - 0.5) * 0.04 }),
     );
     // drag: player in the left lane; races: player starts at the back
     const entrants = ev.mode === 'drag' ? [player, ...rivals] : ev.mode === 'derby' ? [player, ...rivals] : [...rivals, player];
@@ -524,6 +589,19 @@ class App {
     document.body.classList.add('racing');
     this.hud.build(session, s.units);
     this.closeModal();
+    this.input.centerTilt();
+    this.view.resetScale();
+  }
+
+  // Phones: race full screen and sideways where the browser allows it (Android; iPhone Safari
+  // has no fullscreen API, so it shows the "turn your phone" hint instead).
+  goLandscape() {
+    const d = document.documentElement;
+    if (this.store.data.settings.steering === 'tilt') askTiltPermission();
+    if (document.fullscreenElement || !d.requestFullscreen) return;
+    d.requestFullscreen({ navigationUI: 'hide' })
+      .then(() => screen.orientation?.lock?.('landscape'))
+      .catch(() => {});
   }
 
   quitRace() {
@@ -551,7 +629,10 @@ class App {
     const g = this.game;
     if (!g || g.done) return;
     g.paused = !g.paused;
-    if (!g.paused) return this.closeModal();
+    if (!g.paused) {
+      this.input.centerTilt();
+      return this.closeModal();
+    }
     this.sound.silence();
     const m = this.modal(`<h2>Paused</h2><div class="actions"><button class="primary" data-a="resume">Resume</button><button data-a="restart">Restart</button><button data-a="quit">Quit</button></div>`);
     m.querySelector('[data-a=resume]').onclick = () => this.pause();
@@ -651,6 +732,7 @@ class App {
       p.vehicle.assists.autoShift = false;
       p.vehicle.shift(-1);
     }
+    document.body.classList.toggle('manual', !p.vehicle.assists.autoShift);
     const control = inp.read(dt);
     s.update(dt, control);
     // ghost recording (time trial): one sample every 0.1 s, per lap
@@ -665,6 +747,7 @@ class App {
     }
     s.events.length = 0;
     this.view.frame(dt, s);
+    if (this.touchMode) this.view.adaptScale(dt);
     this.sound.update(dt, s, this.view.camera);
     this.hud.update(s, g.ghostDelta);
     if (s.state === 'finished' && !g.done) {

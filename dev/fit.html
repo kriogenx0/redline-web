@@ -1,0 +1,66 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Wheel fit check</title></head>
+<body><pre id="out"></pre><script type="module">
+// Dev page: how far each wheel's tire reaches into the car body, straight and at full lock,
+// with the body rolled and pitched as hard as the sim allows. ?cars=id,id&wheels=style
+import * as THREE from 'three';
+import { CARS } from '../src/data/cars.js';
+import { buildSpec } from '../src/sim/spec.js';
+import { loadCarModel, instantiate } from '../src/render/gltfCar.js';
+import { fitWheels } from '../src/render/wheels.js';
+import { updateCar } from '../src/render/carMesh.js';
+const q = new URLSearchParams(location.search);
+
+const ids = q.get('cars') ? q.get('cars').split(',') : CARS.map((c) => c.id);
+const style = q.get('wheels');
+const lod = q.has('lod');
+const res = {};
+const v = new THREE.Vector3(), inv = new THREE.Matrix4();
+for (const id of ids) {
+  const car = CARS.find((c) => c.id === id);
+  if (!(await loadCarModel(car, '/', lod))) continue;
+  const spec = buildSpec(car, {});
+  const g = fitWheels(instantiate(car, '#c22', lod), style ? { style, finish: 'silver' } : null, lod ? 'low' : 'high');
+  const verts = [];
+  g.userData.bodyGroup.traverse((o) => {
+    if (!o.isMesh || !o.visible) return;
+    const p = o.geometry.attributes.position;
+    const step = Math.max(1, Math.floor(p.count / 60000));
+    for (let i = 0; i < p.count; i += step) verts.push(o, i);
+  });
+  const worst = {};
+  const rest = new Map();
+  if (q.has('noclamp')) g.userData.limits = null;
+  const poses = q.has('rest') ? [[0, 0, 0]] : q.get('pose') ? [q.get('pose').split(',').map(Number)] : [];
+  if (!poses.length) for (const steer of [0, spec.maxSteer, -spec.maxSteer]) for (const roll of [0, 0.08, -0.08]) for (const pitch of [0, 0.06, -0.06]) poses.unshift([steer, roll, pitch]);
+  poses.push([0, 0, 0]);
+  for (const pass of ['rest', 'check']) for (const [steer, roll, pitch] of pass === 'rest' ? [[0, 0, 0]] : poses) {
+    updateCar(g, { x: 0, y: 0, z: 0, yaw: 0, pitch, roll, steer, brake: 0, damage: 0, wheels: [0, 1, 2, 3].map(() => ({ angle: 0 })) });
+    g.updateMatrixWorld(true);
+    g.userData.wheels.forEach((w, wi) => {
+      const { R, tw, dx = 0 } = (style ? w.fitDims : null) ?? w.dims ?? {};
+      if (!R) return;
+      inv.copy(w.wheel.matrixWorld).invert();
+      let depth = 0, n = 0; const by = {};
+      for (let k = 0; k < verts.length; k += 2) {
+        const o = verts[k];
+        v.fromBufferAttribute(o.geometry.attributes.position, verts[k + 1]).applyMatrix4(o.matrixWorld).applyMatrix4(inv);
+        const lx = (w.left ? 1 : -1) * (v.x - dx);
+        const lat = tw / 2 - Math.abs(lx);
+        const rad = R - Math.hypot(v.y, v.z);
+        if (lat <= 0 || rad <= 0) continue;
+        if (pass === 'rest') { if (lx < 0 || !style) rest.set(wi + ':' + k, 1); continue; }
+        if (rest.has(wi + ':' + k) || lx < -tw * 0.17) continue;
+        const d = Math.min(lat, rad); n++; if (d > depth) depth = d;
+        const nm = o.material.name || o.name; by[nm] = Math.max(by[nm] ?? 0, +d.toFixed(3));
+      }
+      if (pass === 'rest') return;
+      if (!worst[wi] || depth > worst[wi].depth) worst[wi] = { depth: +depth.toFixed(3), n, steer: +steer.toFixed(2), roll, pitch, by };
+    });
+  }
+  worst.lim = g.userData.limits;
+  res[id] = worst;
+}
+document.getElementById('out').textContent = JSON.stringify(res);
+document.title = 'ready';
+</script></body></html>

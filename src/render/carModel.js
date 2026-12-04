@@ -3,8 +3,10 @@
 // the silhouette, a glass greenhouse with painted roof and pillars, and per-car faces:
 // grille, lights, bumpers, badges, wheels.
 import * as THREE from 'three';
+import { makePaint } from './paint.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DESIGNS, GENERIC } from '../data/carDesigns.js';
+import { clampPose } from './wheelFit.js';
 
 const mats = {};
 function M() {
@@ -295,7 +297,7 @@ function buildTemplate(car, color, quality) {
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
-  const paint = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(color), metalness: Math.min(d.metallic ?? 0.25, 0.3), roughness: 0.4, clearcoat: 0.8, clearcoatRoughness: 0.1, envMapIntensity: 1.0 });
+  const paint = makePaint(color);
 
   // ---- lower body ----
   const N = quality === 'low' ? 70 : 140;
@@ -833,8 +835,8 @@ export function buildCar(car, color = '#c22', quality = 'high') {
   if (!templates.has(key)) templates.set(key, buildTemplate(car, '#808080', quality));
   const t = templates.get(key);
   const g = t.clone(true);
-  const paint = t.userData.paint.clone();
-  paint.color = new THREE.Color(color);
+  // finish only: these parts are built in their own local spaces, so liveries need a loaded model
+  const paint = makePaint(color);
   const tail = t.userData.tailMat.clone();
   g.traverse((o) => {
     if (!o.isMesh) return;
@@ -858,11 +860,13 @@ export function updateCar(group, v) {
   const ud = group.userData;
   group.position.set(v.x, v.y, v.z);
   group.rotation.set(0, v.yaw, 0);
-  ud.bodyGroup.rotation.set(v.pitch, 0, v.roll);
+  // the body leans and the front wheels turn only as far as the tires clear the bodywork
+  const [steer, pitch, roll] = clampPose(ud.limits, v.steer, v.pitch, v.roll);
+  ud.bodyGroup.rotation.set(pitch, 0, roll);
   for (let i = 0; i < 4; i++) {
     const w = ud.wheels[i];
     const ws = v.wheels[i];
-    w.holder.rotation.y = w.front ? v.steer : 0;
+    w.holder.rotation.y = w.front ? steer : 0;
     w.wheel.userData.spin.rotation.x = (w.sign ?? 1) * ws.angle;
   }
   if (ud.tailMat) ud.tailMat.emissiveIntensity = v.brake > 0.05 ? 2.4 : 0.3;
