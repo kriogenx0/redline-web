@@ -94,6 +94,7 @@ class App {
   go(screen) {
     if (this.game) this.quitRace();
     this.paintDraft = null;
+    if (screen === 'garage') this.garagePicked = false; // the garage always starts at the car picker
     this.screen = screen;
     document.querySelectorAll('#bar nav button').forEach((b) => b.classList.toggle('on', b.dataset.go === screen));
     this.panel.hidden = false;
@@ -193,6 +194,7 @@ class App {
     const entry = this.store.car;
     if (!entry) return this.go('dealer');
     this.updateMoney();
+    if (!this.garagePicked) return this.garagePicker(entry);
     const car = carById(entry.carId);
     const spec = this.specFor(entry);
     this.showCar(entry);
@@ -228,8 +230,7 @@ class App {
       ${(entry.wheels?.style ?? 'stock') === 'stock' ? '<p class="sub">Pick a set to choose its finish.</p>' : `<h2>Finish</h2><div class="swatches">${WHEEL_FINISHES.map((f) => `<span class="swatch rim ${f.id === entry.wheels.finish ? 'on' : ''}" style="background:${f.color}" title="${f.name}" data-finish="${f.id}"></span>`).join('')}</div>`}`,
     };
     this.panel.innerHTML = `<div class="garage">
-      <h1>Garage</h1>
-      <div class="carstrip">${g.map((e) => `<div class="card ${e.uid === entry.uid ? 'on' : ''}" data-uid="${e.uid}"><b>${carById(e.carId).model}</b><small>${carById(e.carId).make}</small></div>`).join('')}<div class="card add" data-go2="dealer"><b>+</b><small>Buy a car</small></div></div>
+      <div class="garagehead"><button id="changeCar" class="back">‹ Cars</button><div><h1>${car.model}</h1><small>${car.make}</small></div></div>
       ${this.statsHtml(spec)}
       <div class="tabs">${tabs.map(([k, label]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${icon(k)}${label}${k === 'upgrades' && installed ? ` <small>${installed}</small>` : ''}</button>`).join('')}</div>
       <div class="tabbody">${body[tab]()}</div>
@@ -242,13 +243,12 @@ class App {
       }),
     );
     this.bindGo();
-    this.panel.querySelectorAll('.card[data-uid]').forEach((el) =>
-      el.addEventListener('click', () => {
-        this.store.data.selected = el.dataset.uid;
-        this.store.save();
-        this.show_garage();
-      }),
-    );
+    $('#changeCar').addEventListener('click', () => {
+      this.garagePicked = false;
+      this.paintDraft = null;
+      this.show_garage();
+      this.panel.scrollTop = 0;
+    });
     this.panel.querySelectorAll('[data-cat]').forEach((el) =>
       el.addEventListener('click', () => {
         this.garageCat = el.dataset.cat;
@@ -306,8 +306,40 @@ class App {
     $('#sell').addEventListener('click', () => {
       if (!confirmInline(this, `Sell ${car.model}?`)) return;
       this.store.sell(entry.uid, resale);
+      this.garagePicked = false;
       this.show_garage();
     });
+  }
+
+  // Step one of the garage: pick which car to work on. The car on show follows the highlighted
+  // card; tapping a card opens its modifications.
+  garagePicker(entry) {
+    this.showCar(entry);
+    const g = this.store.data.garage;
+    this.panel.innerHTML = `<div class="garage">
+      <h1>Garage</h1>
+      <p class="sub">Pick a car to modify.</p>
+      <div class="pickgrid">${g
+        .map((e) => {
+          const c = carById(e.carId);
+          const sp = this.specFor(e);
+          const mods = Object.values(e.parts).filter(Boolean).length;
+          return `<button class="pick ${e.uid === entry.uid ? 'on' : ''}" data-uid="${e.uid}">
+            <span class="sw" style="background:${e.paint?.color ?? e.color ?? c.color}"></span>
+            <b>${c.model}</b><small>${c.make} · ${c.year ?? ''}</small>
+            <span class="meta">${Math.round(peakPower(sp).hp)} hp · ${performancePoints(sp)} PP${mods ? ` · ${mods} upgrade${mods > 1 ? 's' : ''}` : ''}</span></button>`;
+        })
+        .join('')}<button class="pick add" data-go2="dealer"><b>+ Buy a car</b><small>Dealer</small></button></div></div>`;
+    this.bindGo();
+    this.panel.querySelectorAll('.pick[data-uid]').forEach((el) =>
+      el.addEventListener('click', () => {
+        this.store.data.selected = el.dataset.uid;
+        this.store.save();
+        this.garagePicked = true;
+        this.show_garage();
+        this.panel.scrollTop = 0;
+      }),
+    );
   }
 
   // ---------- paint shop ----------
