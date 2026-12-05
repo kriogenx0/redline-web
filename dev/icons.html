@@ -1,0 +1,5 @@
+<!doctype html><html><body style="background:#14161a;color:#eef0f3;font:13px sans-serif;margin:0;padding:16px"><div id="g" style="display:grid;grid-template-columns:repeat(6,110px);gap:14px"></div>
+<script type="module">import { icon, ICON_NAMES } from '/src/ui/icons.js';
+document.getElementById('g').innerHTML = ICON_NAMES.map((n) => `<div style="text-align:center">${icon(n, 'x')}<div>${n}</div></div>`).join('');
+document.querySelectorAll('svg.x').forEach((s) => { s.style.width = '64px'; s.style.height = '64px'; });
+document.title = 'ready';</script></body></html>

@@ -10,6 +10,7 @@ import { loadVenues } from './data/venues.js';
 import { hasModel, loadCarModel, modelReady, onModelReady } from './render/gltfCar.js';
 import { modelFor } from './data/carModels.js';
 import { WHEELS, WHEEL_FINISHES, randomWheels } from './data/wheels.js';
+import { icon } from './ui/icons.js';
 import { PAINT_COLORS, PAINT_FINISHES, LIVERIES, ACCENTS, normalizePaint, paintCost, randomPaint } from './data/paint.js';
 import { buildSpec, peakPower, performancePoints } from './sim/spec.js';
 import { Vehicle } from './sim/vehicle.js';
@@ -204,8 +205,8 @@ class App {
     const installed = Object.values(entry.parts).filter(Boolean).length;
     const body = {
       upgrades: () => `
-      <div class="levels cats">${Object.entries(PARTS).map(([k, p]) => `<button data-cat="${k}" class="${k === cat ? 'on' : ''}">${p.label}${entry.parts[k] ? ' ●' : ''}</button>`).join('')}</div>
-      <h2>${P.label}</h2>
+      <div class="levels cats">${Object.entries(PARTS).map(([k, p]) => `<button data-cat="${k}" class="cat ${k === cat ? 'on' : ''}" title="${p.label}">${icon(k)}<span>${p.label}</span>${entry.parts[k] ? '<i class="dot"></i>' : ''}</button>`).join('')}</div>
+      <h2 class="cathead">${icon(cat)}${P.label}</h2>
       <div class="levels">${P.levels
         .map((l, i) => {
           const owned = (entry.owned?.[cat] ?? [0]).includes(i);
@@ -230,7 +231,7 @@ class App {
       <h1>Garage</h1>
       <div class="carstrip">${g.map((e) => `<div class="card ${e.uid === entry.uid ? 'on' : ''}" data-uid="${e.uid}"><b>${carById(e.carId).model}</b><small>${carById(e.carId).make}</small></div>`).join('')}<div class="card add" data-go2="dealer"><b>+</b><small>Buy a car</small></div></div>
       ${this.statsHtml(spec)}
-      <div class="tabs">${tabs.map(([k, label]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${label}${k === 'upgrades' && installed ? ` <small>${installed}</small>` : ''}</button>`).join('')}</div>
+      <div class="tabs">${tabs.map(([k, label]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${icon(k)}${label}${k === 'upgrades' && installed ? ` <small>${installed}</small>` : ''}</button>`).join('')}</div>
       <div class="tabbody">${body[tab]()}</div>
       <div class="actions"><button class="primary" data-go2="race">Race</button><button id="sell" ${g.length < 2 ? 'disabled' : ''}>Sell for ${money(resale)}</button></div></div>`;
     this.panel.querySelectorAll('[data-tab]').forEach((el) =>
