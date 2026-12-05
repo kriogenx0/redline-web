@@ -33,7 +33,7 @@ Ovals are shaped from their length and banking, not traced from maps, and genera
 
 ## Deploy
 
-`deploy/Dockerfile` builds the site and serves it with nginx on port 8080. Coolify builds it from `main`.
+`deploy/Dockerfile` builds the site and serves it with nginx on port 8080. GitHub Actions tests it and publishes the image to `ghcr.io/kriogenx0/redline-web` on each push to `main`. Deploying is handled by Dance Party Games' Coolify setup (kriogenx0/danceparty.games).
 
 ## Car models
 
