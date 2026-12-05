@@ -13,7 +13,7 @@ export function newProfile() {
     selected: null,
     records: {},
     ghosts: {},
-    settings: { graphics: null, units: 'mph', volume: 0.8, muted: false, autoShift: true, abs: true, tcs: true, stability: true, sandbox: false, steering: 'drag' },
+    settings: { graphics: null, units: 'mph', volume: 0.8, muted: false, autoShift: true, abs: true, tcs: true, stability: true, sandbox: false, steering: 'drag', telemetry: false },
     race: { event: 'circuit', venue: {}, laps: {}, opponents: {}, difficulty: 'medium', dragDistance: 402.3 },
     stats: { races: 0, wins: 0, earned: 0 },
   };

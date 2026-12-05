@@ -1,5 +1,6 @@
 // In-race heads-up display.
 import { formatTime, MPH, KMH } from '../sim/math.js';
+import { Telemetry } from './telemetry.js';
 
 const ord = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 >> 3) ^ 1 && n % 10] || 'th');
 
@@ -17,18 +18,27 @@ export class Hud {
       <div class="drift"></div>
       <div class="center-msg"></div>
       <canvas class="minimap" width="360" height="360"></canvas>
+      <canvas class="telemetry" hidden></canvas>
       <div class="hud-br">
         <div class="gear"></div>
         <div class="speed"></div>
         <div class="tach"><i></i></div>
         <div class="bars"></div>
       </div>
-      <div class="hint">Arrows/WASD drive · Space handbrake · Q/E shift · N nitrous · C camera · R reset · Esc pause</div>
+      <div class="hint">Arrows/WASD drive · Space handbrake · Q/E shift · N nitrous · C camera · T telemetry · R reset · Esc pause</div>
       <div class="rotate">Turn your phone sideways for a better view</div>`;
     this.q = (s) => this.el.querySelector(s);
     this.mapCanvas = this.q('.minimap');
+    this.tele = new Telemetry(this.q('.telemetry'));
+    this.setTelemetry(this.showTele);
     this.drawMapBase();
     this.el.hidden = false;
+  }
+
+  setTelemetry(on) {
+    this.showTele = !!on;
+    const c = this.el.querySelector('.telemetry');
+    if (c) c.hidden = !this.showTele;
   }
 
   drawMapBase() {
@@ -118,6 +128,7 @@ export class Hud {
     else if (v.wrecked) msg.innerHTML = '<span class="wrong">Wrecked</span>';
     else msg.textContent = '';
     this.drawMap(session);
+    if (this.showTele) this.tele.draw(v);
   }
 
   drawMap(session) {

@@ -118,8 +118,9 @@ export class Driver {
     const L2 = lx2 * lx2 + ly * ly;
     const curvature = (2 * ly) / Math.max(1, L2);
     let delta = Math.atan(curvature * sp.wheelbase);
-    // damp yaw a little
-    delta -= car.r * 0.02;
+    // yaw control: steer against any yaw rate beyond what the path needs (catches slides
+    // before they grow, like a driver's counter-steer)
+    delta += (u * curvature - car.r) * 0.1;
     const speedFactor = 1 / (1 + u / 28);
     const steer = clamp(delta / (sp.maxSteer * speedFactor), -1, 1);
 
@@ -140,7 +141,7 @@ export class Driver {
     }
     // ease off if sliding a lot
     const beta = Math.abs(Math.atan2(car.v, Math.max(1, Math.abs(car.u))));
-    if (beta > 0.06) throttle *= clamp(1 - (beta - 0.06) * 8, 0, 1);
+    if (beta > 0.05) throttle *= clamp(1 - (beta - 0.05) * 9, 0, 1);
     if (Math.abs(q.lat) > tr.halfW[i] + 1) throttle = Math.min(throttle, 0.7);
 
     // recovery

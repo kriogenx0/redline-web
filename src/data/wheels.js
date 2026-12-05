@@ -2,16 +2,18 @@
 // them with a rim built in src/render/wheels.js, sized to the car's own tires.
 //   spokes: spoke count; kind: how the face is cut (see the builder); dish: how far the face
 //   sits inside the lip (deep-dish look); concave: how far the spokes sink toward the hub
+//   mass: kg per wheel versus the car's stock wheel. Lighter wheels spin up and stop faster
+//   (rotating inertia) and follow bumps better (unsprung mass); see src/sim/spec.js
 export const WHEELS = [
   { id: 'stock', name: 'Stock', price: 0 },
-  { id: 'six', name: 'Six-spoke forged', kind: 'spoke', spokes: 6, hub: 0.07, rim: 0.05, concave: 0.025, price: 2400 },
-  { id: 'mesh', name: 'Cross mesh', kind: 'mesh', spokes: 10, price: 2800 },
-  { id: 'five', name: 'Five-spoke', kind: 'spoke', spokes: 5, hub: 0.08, rim: 0.045, concave: 0.012, price: 1600 },
-  { id: 'split', name: 'Split five-spoke', kind: 'split', spokes: 5, hub: 0.075, rim: 0.05, concave: 0.018, price: 2000 },
-  { id: 'multi', name: 'Multi-spoke', kind: 'spoke', spokes: 15, hub: 0.022, rim: 0.016, concave: 0.01, price: 2200 },
-  { id: 'dish', name: 'Deep dish', kind: 'spoke', spokes: 8, hub: 0.035, rim: 0.028, dish: 0.045, face: 0.8, price: 2600 },
-  { id: 'fan', name: 'Turbofan', kind: 'fan', spokes: 18, price: 3000 },
-  { id: 'rally', name: 'Rally', kind: 'holes', spokes: 8, price: 900 },
+  { id: 'six', name: 'Six-spoke forged', kind: 'spoke', spokes: 6, hub: 0.07, rim: 0.05, concave: 0.025, mass: -3.2, price: 2400 },
+  { id: 'mesh', name: 'Cross mesh', kind: 'mesh', spokes: 10, mass: -1.0, price: 2800 },
+  { id: 'five', name: 'Five-spoke', kind: 'spoke', spokes: 5, hub: 0.08, rim: 0.045, concave: 0.012, mass: -1.6, price: 1600 },
+  { id: 'split', name: 'Split five-spoke', kind: 'split', spokes: 5, hub: 0.075, rim: 0.05, concave: 0.018, mass: -1.8, price: 2000 },
+  { id: 'multi', name: 'Multi-spoke', kind: 'spoke', spokes: 15, hub: 0.022, rim: 0.016, concave: 0.01, mass: -2.2, price: 2200 },
+  { id: 'dish', name: 'Deep dish', kind: 'spoke', spokes: 8, hub: 0.035, rim: 0.028, dish: 0.045, face: 0.8, mass: 0.8, price: 2600 },
+  { id: 'fan', name: 'Turbofan', kind: 'fan', spokes: 18, mass: -1.2, price: 3000 },
+  { id: 'rally', name: 'Rally', kind: 'holes', spokes: 8, mass: 0.6, price: 900 },
 ];
 
 export const WHEEL_FINISHES = [

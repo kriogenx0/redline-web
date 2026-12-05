@@ -11,6 +11,7 @@ const KEYS = {
   camera: ['KeyC'],
   reset: ['KeyR'],
   pause: ['Escape', 'KeyP'],
+  telemetry: ['KeyT'],
 };
 
 export class Input {
@@ -132,7 +133,7 @@ export class Input {
         <button data-a="shiftUp" class="shift up" aria-label="Shift up">+</button>
         <button data-a="shiftDown" class="shift dn" aria-label="Shift down">&minus;</button>
       </div>
-      <div class="tbar"><button data-a="pause" aria-label="Pause">II</button><button data-a="camera" aria-label="Camera">Cam</button><button data-a="reset" aria-label="Back on track">Reset</button></div>`;
+      <div class="tbar"><button data-a="pause" aria-label="Pause">II</button><button data-a="camera" aria-label="Camera">Cam</button><button data-a="reset" aria-label="Back on track">Reset</button><button data-a="telemetry" aria-label="Show telemetry">Data</button></div>`;
     root.appendChild(el);
     this.touch.active = true;
     this.touchEl = el;

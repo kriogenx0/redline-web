@@ -13,6 +13,7 @@ import { WHEELS, WHEEL_FINISHES, randomWheels } from './data/wheels.js';
 import { icon } from './ui/icons.js';
 import { PAINT_COLORS, PAINT_FINISHES, LIVERIES, ACCENTS, normalizePaint, paintCost, randomPaint } from './data/paint.js';
 import { buildSpec, peakPower, performancePoints } from './sim/spec.js';
+import { tuningHtml, bindTuning, partEffectsHtml, wheelsPhys } from './ui/tuneUI.js';
 import { Vehicle } from './sim/vehicle.js';
 import { Track, Arena } from './sim/track.js';
 import { Session, Entrant } from './sim/race.js';
@@ -111,7 +112,13 @@ class App {
   }
 
   specFor(entry) {
-    return buildSpec(carById(entry.carId), entry.parts, entry.tune);
+    return buildSpec(carById(entry.carId), entry.parts, entry.tune, wheelsPhys(entry));
+  }
+
+  // What a part level does to the physics (Upgrades tab).
+  partFx(car, entry, cat, level) {
+    const l = PARTS[cat].levels[level ?? entry.parts[cat] ?? 0];
+    return `${l.info ? `<p class="sub">${l.info}</p>` : ''}${partEffectsHtml(car, entry, cat, level)}`;
   }
 
   statsHtml(spec) {
@@ -215,18 +222,17 @@ class App {
           const fitted = (entry.parts[cat] ?? 0) === i;
           return `<button data-level="${i}" class="${fitted ? 'on' : ''}">${l.name}<small>${fitted ? 'Installed' : owned ? 'Owned' : money(l.price)}</small></button>`;
         })
-        .join('')}</div>`,
-      tuning: () => `
-      <label class="field">Final drive <input type="range" min="0.8" max="1.25" step="0.01" value="${entry.tune.finalDrive}" data-tune="finalDrive"><span>${entry.tune.finalDrive.toFixed(2)}x</span></label>
-      <label class="field">Brake bias (front) <input type="range" min="-0.15" max="0.15" step="0.01" value="${entry.tune.brakeBias}" data-tune="brakeBias"><span>${Math.round((0.64 + entry.tune.brakeBias) * 100)}%</span></label>
-      ${spec.downforce ? `<label class="field">Downforce <input type="range" min="0.3" max="1.5" step="0.05" value="${entry.tune.downforce}" data-tune="downforce"><span>${entry.tune.downforce.toFixed(2)}x</span></label>` : '<p class="sub">Fit an aero kit (Upgrades, Aero) to tune downforce.</p>'}`,
+        .join('')}</div>
+      <div class="partfx">${this.partFx(car, entry, cat)}</div>`,
+      tuning: () => tuningHtml(car, entry),
       paint: () => this.paintHtml(entry).replace('<h2>Paint</h2>', ''),
       wheels: () => `
       <div class="levels">${WHEELS.map((w) => {
         const on = (entry.wheels?.style ?? 'stock') === w.id;
         const owned = !w.price || (entry.ownedWheels ?? []).includes(w.id);
-        return `<button data-wheel="${w.id}" class="${on ? 'on' : ''}">${w.name}<small>${on ? 'Fitted' : owned ? 'Owned' : money(w.price)}</small></button>`;
+        return `<button data-wheel="${w.id}" class="${on ? 'on' : ''}">${w.name}<small>${on ? 'Fitted' : owned ? 'Owned' : money(w.price)}${w.mass ? ` · ${w.mass > 0 ? '+' : '−'}${Math.abs(w.mass)} kg` : ''}</small></button>`;
       }).join('')}</div>
+      <p class="sub">Weight is per wheel against the stock rim. Lighter wheels spin up and stop quicker and keep the tire on the road over bumps.</p>
       ${(entry.wheels?.style ?? 'stock') === 'stock' ? '<p class="sub">Pick a set to choose its finish.</p>' : `<h2>Finish</h2><div class="swatches">${WHEEL_FINISHES.map((f) => `<span class="swatch rim ${f.id === entry.wheels.finish ? 'on' : ''}" style="background:${f.color}" title="${f.name}" data-finish="${f.id}"></span>`).join('')}</div>`}`,
     };
     this.panel.innerHTML = `<div class="garage">
@@ -273,13 +279,20 @@ class App {
         this.show_garage();
       }),
     );
-    this.panel.querySelectorAll('[data-tune]').forEach((el) =>
-      el.addEventListener('change', () => {
-        entry.tune[el.dataset.tune] = +el.value;
+    if (tab === 'tuning')
+      bindTuning(this.panel, car, entry, () => {
         this.store.save();
         this.show_garage();
-      }),
-    );
+      });
+    if (tab === 'upgrades') {
+      // hovering a level previews what it would change
+      const fx = this.panel.querySelector('.partfx');
+      this.panel.querySelectorAll('[data-level]').forEach((el) => {
+        el.addEventListener('mouseenter', () => (fx.innerHTML = this.partFx(car, entry, cat, +el.dataset.level)));
+        el.addEventListener('focus', () => (fx.innerHTML = this.partFx(car, entry, cat, +el.dataset.level)));
+        el.addEventListener('mouseleave', () => (fx.innerHTML = this.partFx(car, entry, cat)));
+      });
+    }
     this.panel.querySelectorAll('[data-wheel]').forEach((el) =>
       el.addEventListener('click', () => {
         const w = WHEELS.find((x) => x.id === el.dataset.wheel);
@@ -500,11 +513,12 @@ class App {
       <label class="field">ABS <input type="checkbox" data-s="abs" ${s.abs ? 'checked' : ''}></label>
       <label class="field">Traction control <input type="checkbox" data-s="tcs" ${s.tcs ? 'checked' : ''}></label>
       <label class="field">Stability / counter-steer help <input type="checkbox" data-s="stability" ${s.stability ? 'checked' : ''}></label>
+      <label class="field">Telemetry overlay (tires, suspension, brakes) <input type="checkbox" data-s="telemetry" ${s.telemetry ? 'checked' : ''}></label>
       <h2>Money</h2>
       <label class="field">Sandbox (everything is free) <input type="checkbox" data-s="sandbox" ${s.sandbox ? 'checked' : ''}></label>
       <div class="actions"><button id="wipe">Start over</button></div>
       ${this.touchMode ? '<p class="credit">Touch: steer with your left thumb (or tilt, or arrows), Gas and Brake on the right. Turn off Automatic gearbox to get + and − shift buttons. Holding the phone sideways works best.</p>' : ''}
-      <p class="credit">Controls: arrows or WASD, Space handbrake, Q/E shift (manual), N or Shift nitrous, C camera, R back on track, Esc pause. Gamepads work too: right trigger gas, left trigger brake, A handbrake, B nitrous, bumpers shift, Y camera.</p>`;
+      <p class="credit">Controls: arrows or WASD, Space handbrake, Q/E shift (manual), N or Shift nitrous, C camera, T telemetry, R back on track, Esc pause. Gamepads work too: right trigger gas, left trigger brake, A handbrake, B nitrous, bumpers shift, Y camera.</p>`;
     $('#gfx').addEventListener('change', (e) => {
       s.graphics = e.target.value;
       this.view.setQuality(s.graphics);
@@ -637,6 +651,7 @@ class App {
     this.showroomOn = false;
     this.panel.hidden = true;
     document.body.classList.add('racing');
+    this.hud.showTele = s.telemetry;
     this.hud.build(session, s.units);
     this.closeModal();
     this.input.centerTilt();
@@ -773,6 +788,11 @@ class App {
     const s = g.session;
     const p = s.player;
     if (inp.hit('camera')) this.view.cycleCamera();
+    if (inp.hit('telemetry')) {
+      this.store.data.settings.telemetry = !this.store.data.settings.telemetry;
+      this.store.save();
+      this.hud.setTelemetry(this.store.data.settings.telemetry);
+    }
     if (inp.hit('reset') && s.mode !== 'derby') s.resetEntrant(p);
     if (inp.hit('shiftUp')) {
       p.vehicle.assists.autoShift = false;

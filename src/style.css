@@ -86,6 +86,8 @@ label.field { display: flex; justify-content: space-between; align-items: center
 .bars em { display: inline-block; width: 48px; height: 6px; background: #0008; border-radius: 4px; overflow: hidden; }
 .bars em i { display: block; height: 100%; background: var(--blue); }
 .minimap { position: absolute; left: 16px; bottom: 16px; width: 180px; height: 180px; background: #0006; border-radius: 12px; }
+.telemetry { position: absolute; left: 16px; bottom: 210px; pointer-events: none; }
+.telemetry[hidden] { display: none; }
 .center-msg { position: absolute; top: 34%; left: 50%; transform: translateX(-50%); text-align: center; font-size: 22px; font-weight: 700; text-shadow: 0 2px 8px #000; }
 .drift { position: absolute; top: 16%; left: 50%; transform: translateX(-50%); text-align: center; text-shadow: 0 2px 8px #000; }
 .drift b { font-size: 40px; font-style: italic; }
@@ -263,4 +265,35 @@ h2.cathead .ico { width: 20px; height: 20px; }
 .garagehead .back { padding: 8px 12px; font-weight: 600; white-space: nowrap; }
 @media (max-width: 700px) {
   .pickgrid { grid-template-columns: 1fr; }
+}
+
+/* telemetry on phones: smaller, under the top bar */
+body.touch-ui .telemetry { left: max(14px, env(safe-area-inset-left)); top: 200px; bottom: auto; transform: scale(0.6); transform-origin: top left; }
+
+/* garage: tuning sheet and part effects */
+.partfx h3, .tunegroup h3 { margin: 10px 0 6px; font-size: 13px; color: var(--dim); font-weight: 600; }
+.effects { list-style: none; margin: 0 0 8px; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.effects li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; font-size: 13px; border-bottom: 1px solid var(--line); }
+.effects li:last-child { border-bottom: 0; }
+.effects li span { color: var(--dim); }
+.effects li b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.sheet { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0 4px; font-size: 13px; }
+.sheet dt { color: var(--dim); }
+.sheet dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.balance { margin: 6px 0 10px; }
+.balance .bar { position: relative; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #e3262e, #ffb000 30%, #3fbf6a 50%, #ffb000 70%, #5ab0ff); }
+.balance .bar i { position: absolute; top: -4px; width: 4px; height: 16px; margin-left: -2px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 2px #000a; }
+.balance .ends { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); margin-top: 4px; }
+.balance .ends b { color: #fff; font-size: 12px; }
+.tunegroup { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 2px; }
+.tunehead { display: flex; align-items: center; justify-content: space-between; }
+.tunehead .reset { font-size: 12px; padding: 4px 10px; }
+.field.tune { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 38%) 76px; align-items: center; gap: 10px; margin: 6px 0; }
+.field.tune .lbl small { display: block; color: var(--dim); font-size: 11px; line-height: 1.35; margin-top: 2px; }
+.field.tune input[type=range] { width: 100%; padding: 0; }
+.field.tune output { text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) {
+  .field.tune { grid-template-columns: minmax(0, 1fr) 70px; }
+  .field.tune .lbl { grid-column: 1 / -1; }
+  .field.tune input[type=range] { grid-column: 1; }
 }
